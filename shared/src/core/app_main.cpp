@@ -61,7 +61,9 @@ void appSetup() {
   Serial.begin(115200);
   // USB serial must never block the app: with the cable plugged in but no monitor reading,
   // every log line waited for the TX timeout (seen as ~2 s gaps between log lines).
-  Serial.setTxTimeoutMs(0);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial.setTxTimeoutMs(0);   // only the USB CDC serial has a TX timeout
+#endif
   appLogBegin();   // keep the last minutes of log in PSRAM for http://IP/log
   Log.printf("NextNeo Vista boot (%s, %ux%u)\n", kBoard.name, kBoard.width, kBoard.height);
 

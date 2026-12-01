@@ -7,10 +7,10 @@
 #include "core/board.h"
 #include "core/screen_lifecycle.h"
 
-// Resolução desta placa na orientação do app. VERIFICAR NA PLACA: retrato (720x1280,
-// nativo do painel) ou paisagem (1280x720, com rotação). Começamos em retrato.
-#define SCR_W 720
-#define SCR_H 1280
+// Resolução desta placa na orientação do app: paisagem 1280x720. O painel é 720x1280 em
+// pé; o LVGL desenha deitado e display_dsi.cpp gira cada área antes de enviar.
+#define SCR_W 1280
+#define SCR_H 720
 
 // ---------------------------------------------------------------- UI kit (core/ui_kit.cpp)
 lv_obj_t *makeLabel(lv_obj_t *parent, const char *txt, const lv_font_t *font, uint32_t color);
