@@ -13,3 +13,8 @@ extern const ScreenLifecycle kFlightRadarScreen;
 extern const ScreenLifecycle kAirportScreen;
 extern const ScreenLifecycle kPhotosScreen;
 extern const ScreenLifecycle kSkyScreen;
+extern const ScreenLifecycle kServersScreen;
+extern const ScreenLifecycle kF1Screen;
+extern const ScreenLifecycle kFootballScreen;
+extern const ScreenLifecycle kGardenScreen;
+extern const ScreenLifecycle kArtScreen;

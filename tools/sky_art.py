@@ -57,122 +57,240 @@ def glow(img, cx, cy, r_core, r_halo, color, core=1.0, halo=0.55):
         img[:] = img * (1 - a[..., None]) + c * a[..., None]
 
 
-def clouds(img, seed, cover, color, shade, opacity, top=0.0, bottom=0.78, stretch=2.2, soft=0.12):
-    """Blend fBm clouds: cover 0 (none) .. 1 (overcast)."""
+def warp_fbm(w, h, seed, octaves=7, base=4.0, aspect=1.0, amount=0.08):
+    """fBm with domain warping: billowy, less 'blobby' shapes."""
+    n = fbm(w, h, seed, octaves, base, aspect)
+    wx = (fbm(w, h, seed + 101, 4, base * 0.7, aspect) - 0.5) * amount * w
+    wy = (fbm(w, h, seed + 202, 4, base * 0.7, aspect) - 0.5) * amount * h
+    yy, xx = np.mgrid[0:h, 0:w]
+    return n[np.clip((yy + wy).astype(int), 0, h - 1), np.clip((xx + wx).astype(int), 0, w - 1)]
+
+
+def clouds(img, seed, cover, color, shade, opacity, top=0.0, bottom=0.78, stretch=2.2, soft=0.12,
+           sun=None, rim=(255, 250, 235)):
+    """Lit cumulus: density from warped fBm; the side away from the sun and the thick
+    bottoms are shaded, thin edges facing the sun get a bright rim (silver lining)."""
     h, w, _ = img.shape
-    n = fbm(w, h, seed, octaves=7, base=4.0, aspect=(w / h) / stretch)   # wide, flat cloud shapes
+    n = warp_fbm(w, h, seed, octaves=7, base=4.0, aspect=(w / h) / stretch)
     thr = 1.0 - cover
-    a = np.clip((n - thr) / soft, 0, 1) * opacity
+    d = np.clip((n - thr) / soft, 0, 1)
     y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
-    a *= np.clip((bottom - y) / 0.12, 0, 1) * np.clip((y - top) / 0.05 + 1, 0, 1)
-    lit = np.clip((n - thr) / 0.35, 0, 1)[..., None]     # thicker = darker underside
-    col = np.array(color, np.float32) * (1 - lit * 0.35) + np.array(shade, np.float32) * lit * 0.35
+    d *= np.clip((bottom - y) / 0.12, 0, 1) * np.clip((y - top) / 0.05 + 1, 0, 1)
+    thick = np.clip((n - thr) / 0.30, 0, 1)
+    sx, sy = (sun if sun else (w * 0.5, -h))
+    ang = math.atan2(sy - h * 0.4, sx - w * 0.5)
+    k = int(h * 0.025)
+    dx, dy = int(math.cos(ang) * k), int(math.sin(ang) * k)
+    toward = np.roll(np.roll(thick, -dy, 0), -dx, 1)          # cloud between this point and the sun
+    light = np.clip(1.0 - toward * 0.75 - thick * 0.25, 0, 1)
+    under = np.clip((y * h - (np.argmax(d > 0.05, axis=0)[None, :])) / (h * 0.25), 0, 1) * 0.0
+    col = np.array(shade, np.float32) + (np.array(color, np.float32) - np.array(shade, np.float32)) * light[..., None]
+    edge = np.clip(d * (1 - d) * 4, 0, 1) * (1 - toward) * 0.55            # thin, lit edges
+    col = col + (np.array(rim, np.float32) - col) * edge[..., None] * (0.6 if sun else 0.25)
+    a = d * opacity
     img[:] = img * (1 - a[..., None]) + col * a[..., None]
 
 
-def ridges(img, seed, layers):
-    """Mountain silhouettes: [(baseline 0..1, amplitude px, (r,g,b), haze 0..1)], far to near."""
+def ridges(img, seed, layers, sun_x=0.5, sky_haze=None):
+    """Mountains: ridged noise profile, slopes lit from the sun side, each range fading into
+    the horizon colour (aerial perspective). layers: [(baseline 0..1, amplitude px, (r,g,b), haze 0..1)]."""
     h, w, _ = img.shape
     rng = np.random.default_rng(seed)
     yy = np.arange(h, dtype=np.float32)[:, None]
-    for base, amp, color, haze in layers:
+    hz = np.array(sky_haze if sky_haze else img[int(h * 0.7), w // 2], np.float32)
+    for li, (base, amp, color, haze) in enumerate(layers):
         x = np.linspace(0, 1, w, dtype=np.float32)
         prof = np.zeros(w, np.float32)
-        for k in range(1, 7):                          # sum of sines with random phases = ridge line
-            prof += np.sin(x * math.tau * (k * 1.7 + rng.random()) + rng.random() * 6.28) / (k ** 1.15)
-        rough = fbm(w, 8, int(rng.integers(1 << 30)), octaves=5, base=6, aspect=30)[4] - 0.5
-        prof = prof / np.abs(prof).max() * amp + rough * amp * 0.6
+        f, a0 = 0.9 + rng.random() * 0.6, 1.0
+        for k in range(6):                             # ridged octaves: sharp peaks, round valleys
+            ph = rng.random() * 6.28
+            v = 1 - np.abs(np.sin(x * math.pi * f + ph))
+            prof += (v ** 2) * a0
+            f *= 2.1; a0 *= 0.42
+        prof = (prof - prof.min()) / (prof.max() - prof.min() + 1e-6)
+        prof = prof * amp * 1.6
         top = base * h - prof
-        a = np.clip(yy - top[None, :] + 1, 0, 1)
-        col = np.array(color, np.float32)
-        img[:] = img * (1 - a[..., None]) + col * a[..., None]
+        ker = np.hanning(max(5, w // 90)); ker /= ker.sum()
+        slope = np.convolve(np.gradient(top), ker, mode="same")   # smoothed: no per-column stripes
+        lit = np.clip(0.5 + slope * (1 if sun_x > 0.5 else -1) * 0.35, 0, 1)
+        # 2D relief below the ridge: a height field whose x-gradient is lit like the slopes
+        relief = fbm(w, h, int(rng.integers(1 << 30)), 6, 5, (w / h) * 1.6)
+        gx = np.gradient(relief, axis=1) * w * 0.02
+        sgn = 1 if sun_x > 0.5 else -1
+        c = np.array(color, np.float32)
+        depth = np.clip((yy - top[None, :]) / (h * 0.10), 0, 1)              # darker lower down
+        near = np.exp(-depth * 4)[..., None]                                  # ridge-line slope near the top,
+        shade2 = np.clip(0.5 - gx * sgn, 0, 1)[..., None]                    # 2D relief further down
+        L = lit[None, :, None] * near + shade2 * (1 - near)
+        col = c[None, None, :] * (0.78 + 0.40 * L) * (1 - 0.25 * depth[..., None])
+        col = col + (hz - col) * (haze * (1 - depth[..., None] * 0.6))
+        mask = np.clip(yy - top[None, :] + 1, 0, 1)
+        img[:] = img * (1 - mask[..., None]) + col * mask[..., None]
+        # mist band at the foot of the range
+        fog = np.exp(-((yy - (base * h + amp * 0.3)) / (h * 0.03)) ** 2) * 0.22 * (1 - li * 0.25)
+        img[:] = img * (1 - fog[..., None]) + hz * fog[..., None]
 
 
-def stars(img, seed, count, max_y=0.7, bright=1.0):
+def stars(img, seed, count, max_y=0.7, bright=1.0, milky=False):
     h, w, _ = img.shape
     rng = np.random.default_rng(seed)
+    if milky:                                          # soft diagonal band of the Milky Way
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        dist = np.abs((yy - h * 0.55) - (xx - w * 0.5) * -0.45) / (h * 0.16)
+        band = np.exp(-dist ** 2) * (0.4 + 0.6 * fbm(w, h, seed + 7, 6, 5, w / h)) * np.clip((max_y * h - yy) / (h * 0.2), 0, 1)
+        img[:] = img + np.array([60, 66, 96], np.float32) * band[..., None] * 0.55
+        count = int(count * 1.4)
+    cols = [(255, 255, 255), (200, 215, 255), (255, 236, 205), (255, 210, 180)]
     for _ in range(count):
-        x, y = rng.integers(0, w), rng.integers(0, int(h * max_y))
-        b = (0.45 + 0.55 * rng.random()) * bright
-        r = 1 if rng.random() < 0.85 else 2
-        img[max(0, y - r + 1):y + r, max(0, x - r + 1):x + r] = np.maximum(
-            img[max(0, y - r + 1):y + r, max(0, x - r + 1):x + r], 255 * b)
+        x, y = rng.integers(0, w), int(h * max_y * rng.random() ** 1.2)
+        b = (0.30 + 0.70 * rng.random() ** 2) * bright
+        c = np.array(cols[rng.integers(0, 4)], np.float32)
+        r = 0.6 + rng.random() ** 6 * 1.8
+        x0, x1, y0, y1 = max(0, x - 3), min(w, x + 4), max(0, y - 3), min(h, y + 4)
+        gy, gx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        a = np.clip(r + 0.5 - np.hypot(gx - x, gy - y), 0, 1) * b
+        img[y0:y1, x0:x1] = img[y0:y1, x0:x1] * (1 - a[..., None]) + c * a[..., None]
 
 
-def rain_streaks(img, seed, count, opa):
+def moon(img, cx, cy, r, glow_r):
+    """Full moon with maria (dark seas) and a soft halo."""
     h, w, _ = img.shape
-    rng = np.random.default_rng(seed)
-    over = np.zeros((h, w), np.float32)
-    for _ in range(count):
-        x, y, L = rng.integers(0, w), rng.integers(0, h), rng.integers(h // 40, h // 14)
-        for t in range(L):
-            yy, xx = y + t, x - t * 0.22
-            if 0 <= yy < h and 0 <= int(xx) < w:
-                over[yy, int(xx)] = 1
-    img[:] = img * (1 - over[..., None] * opa) + 210 * over[..., None] * opa
+    glow(img, cx, cy, 0, glow_r, (210, 220, 245), core=0, halo=0.35)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy)
+    a = np.clip(r + 0.8 - d, 0, 1)
+    tex = fbm(w, h, 77, 5, 9, w / h)
+    shade = 0.80 + 0.2 * np.clip(1 - d / r, 0, 1) ** 0.5
+    base = np.array([238, 236, 226], np.float32) * (shade * (0.82 + 0.18 * tex))[..., None]
+    for mx, my, mr in ((-0.25, -0.2, 0.32), (0.2, 0.15, 0.28), (0.05, -0.35, 0.18)):
+        m = np.clip(1 - np.hypot(xx - (cx + mx * r), yy - (cy + my * r)) / (mr * r), 0, 1) ** 0.7
+        base = base * (1 - 0.22 * m[..., None])
+    img[:] = img * (1 - a[..., None]) + base * a[..., None]
+
+
+def sun(img, cx, cy, r, color=(255, 250, 232), halo=0.8, rays=True):
+    """Sun with bloom: a wide warm glow, a tighter bright one and the disc."""
+    h, w, _ = img.shape
+    glow(img, cx, cy, 0, r * 9, (255, 236, 200), core=0, halo=halo * 0.45)
+    glow(img, cx, cy, 0, r * 3.2, (255, 248, 225), core=0, halo=halo * 0.8)
+    glow(img, cx, cy, r, r * 1.4, color, core=1.0, halo=0.9)
+
+
+def sky(H, W, zenith, horizon, sun_xy=None, warm=(255, 220, 170), warm_amt=0.0):
+    """Atmosphere: zenith -> horizon with a curved falloff, brighter towards the sun."""
+    y = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+    t = np.clip(y / 0.72, 0, 1) ** 1.6
+    img = np.array(zenith, np.float32) * (1 - t) + np.array(horizon, np.float32) * t
+    img = np.repeat(img, W, 1)
+    if sun_xy:
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        d = np.hypot(xx - sun_xy[0], (yy - sun_xy[1]) * 1.4) / W
+        k = np.exp(-(d / 0.35) ** 2) * warm_amt
+        img = img + (np.array(warm, np.float32) - img) * k[..., None]
+    return img
+
+
+def blur(a, r):
+    """Separable box blur x3 (~gaussian) on a float array."""
+    r = max(1, int(r))
+    for ax in (0, 1):
+        for _ in range(3):
+            c = np.cumsum(np.pad(a, [(r + 1, r) if i == ax else (0, 0) for i in range(2)], mode="edge"), axis=ax)
+            a = (np.take(c, range(2 * r + 1, c.shape[ax]), ax) - np.take(c, range(0, c.shape[ax] - 2 * r - 1), ax)) / (2 * r + 1)
+    return a
+
+
+def puffs(img, seed, cover, top, bottom, scale, lit, shade, opacity=1.0, sun=None, flat=2.0,
+          soft=0.10, rim=(255, 252, 240), ambient=0.35):
+    """Volumetric-looking cumulus (Apple Weather style): billowy density, light marched
+    from the sun through a blurred density field, darker flat bases, bright thin edges."""
+    h, w, _ = img.shape
+    n = warp_fbm(w, h, seed, octaves=7, base=2.2 * scale, aspect=(w / h) / flat, amount=0.12)
+    n = n + (fbm(w, h, seed + 555, 4, 14 * scale, (w / h) / flat) - 0.5) * 0.09   # wispy, eroded edges
+    y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    band = np.clip((y - top) / 0.10, 0, 1) * np.clip((bottom - y) / 0.10, 0, 1)
+    dens = np.clip((n - (1 - cover)) / 0.28, 0, 1) * band
+    d = np.clip((n - (1 - cover)) / soft, 0, 1) * band
+    D = blur(dens, h * 0.012)
+    sx, sy = sun if sun else (w * 0.5, -h * 2)
+    occ = np.zeros_like(D)
+    for k in range(1, 7):                              # march toward the light
+        t = k * h * 0.018
+        ang = math.atan2(sy - h * 0.4, sx - w * 0.5)
+        occ += np.roll(np.roll(D, -int(math.sin(ang) * t), 0), -int(math.cos(ang) * t), 1)
+    light = np.exp(-occ * 0.55)
+    base_dark = np.clip(blur(np.roll(dens, -int(h * 0.03), 0) - dens, h * 0.01) * 1.6, 0, 1)
+    light = np.clip(light * (1 - 0.45 * base_dark), 0, 1)
+    light = ambient + (1 - ambient) * light
+    L, S = np.array(lit, np.float32), np.array(shade, np.float32)
+    col = S + (L - S) * light[..., None]
+    edge = np.clip((1 - dens) * d * 2.2, 0, 1) * light * (0.9 if sun else 0.3)
+    col = col + (np.array(rim, np.float32) - col) * edge[..., None]
+    a = d * opacity
+    img[:] = img * (1 - a[..., None]) + col * a[..., None]
 
 
 def make(name, W, H):
-    s = H / 320.0                                      # S3 reference height: sizes scale with it
-    day_r = [(0.70, 18 * s, (120, 150, 160), 0), (0.78, 22 * s, (74, 104, 112), 0), (0.88, 18 * s, (38, 58, 62), 0)]
-    grey_r = [(0.70, 18 * s, (150, 152, 156), 0), (0.78, 22 * s, (108, 110, 114), 0), (0.88, 18 * s, (58, 60, 64), 0)]
-    dark_r = [(0.72, 18 * s, (54, 56, 64), 0), (0.80, 22 * s, (34, 36, 42), 0), (0.89, 18 * s, (16, 17, 22), 0)]
-    night_r = [(0.72, 18 * s, (40, 48, 78), 0), (0.80, 22 * s, (24, 28, 50), 0), (0.89, 18 * s, (8, 10, 22), 0)]
+    """No landscape: deep gradient sky, soft bloom and big lit clouds in depth layers
+    (small flat far clouds near the horizon, large ones near the top)."""
+    s = H / 320.0
+    sx, sy = W * 0.80, H * 0.14
     if name == "sky_day_clear":
-        img = vgrad(H, W, [(0, (22, 74, 190)), (0.55, (70, 140, 225)), (0.75, (170, 205, 235)), (1, (170, 205, 235))])
-        glow(img, W * 0.80, H * 0.14, 26 * s, 90 * s, (255, 252, 235), halo=0.75)
-        ridges(img, 1, day_r)
+        img = vgrad(H, W, [(0, (14, 78, 196)), (0.55, (52, 132, 226)), (1, (128, 186, 240))])
+        sun(img, sx, sy, 13 * s, halo=0.9)
+        puffs(img, 21, 0.32, 0.58, 1.05, 3.0, (250, 252, 255), (150, 176, 214), 0.85, (sx, sy), flat=3.5)
     elif name == "sky_day_partly":
-        img = vgrad(H, W, [(0, (30, 90, 200)), (0.6, (90, 155, 228)), (1, (170, 205, 235))])
-        glow(img, W * 0.82, H * 0.14, 26 * s, 80 * s, (255, 252, 235), halo=0.7)
-        clouds(img, 2, 0.58, (245, 246, 250), (150, 160, 178), 0.95)
-        ridges(img, 1, day_r)
+        img = vgrad(H, W, [(0, (20, 88, 200)), (0.6, (62, 142, 228)), (1, (140, 192, 238))])
+        sun(img, sx, sy, 13 * s, halo=0.8)
+        puffs(img, 22, 0.35, 0.55, 1.05, 3.2, (236, 242, 250), (140, 164, 200), 0.9, (sx, sy), flat=3.0)
+        puffs(img, 2, 0.48, -0.1, 0.75, 1.3, (255, 255, 255), (126, 148, 186), 1.0, (sx, sy), flat=1.6)
     elif name == "sky_overcast_day":
-        img = vgrad(H, W, [(0, (150, 154, 160)), (1, (196, 198, 202))])
-        clouds(img, 3, 0.95, (205, 207, 211), (120, 124, 130), 0.85, soft=0.5)
-        ridges(img, 1, grey_r)
+        img = vgrad(H, W, [(0, (104, 116, 134)), (1, (168, 178, 190))])
+        puffs(img, 33, 0.7, -0.2, 1.2, 0.8, (186, 192, 202), (120, 128, 140), 0.7, None, flat=6.0, soft=0.5, ambient=0.6)
+        puffs(img, 3, 0.62, -0.2, 1.2, 1.6, (214, 220, 228), (96, 104, 118), 1.0, (W * 0.5, -H), flat=2.2, soft=0.2, ambient=0.35)
     elif name == "sky_rain":
-        img = vgrad(H, W, [(0, (82, 86, 94)), (1, (128, 132, 138))])
-        clouds(img, 4, 0.95, (120, 124, 130), (62, 66, 72), 0.85, soft=0.5)
-        ridges(img, 1, [(b, a, tuple(int(c * 0.75) for c in col), z) for b, a, col, z in grey_r])
-        rain_streaks(img, 5, int(1400 * s), 0.18)
+        img = vgrad(H, W, [(0, (58, 66, 80)), (1, (112, 122, 136))])
+        puffs(img, 44, 0.7, -0.2, 1.2, 0.8, (110, 118, 132), (56, 62, 74), 0.7, None, flat=6.0, soft=0.5, ambient=0.6)
+        puffs(img, 4, 0.65, -0.2, 1.2, 1.5, (140, 148, 162), (40, 46, 58), 1.0, (W * 0.5, -H), flat=2.0, soft=0.22, ambient=0.3)
     elif name == "sky_storm":
-        img = vgrad(H, W, [(0, (30, 32, 38)), (1, (52, 54, 60))])
-        clouds(img, 6, 0.75, (70, 72, 80), (24, 25, 30), 0.85, soft=0.3)
-        ridges(img, 1, dark_r)
+        img = vgrad(H, W, [(0, (18, 20, 30)), (1, (58, 62, 80))])
+        puffs(img, 6, 0.9, -0.2, 1.2, 1.4, (116, 122, 148), (12, 13, 20), 1.0, (W * 0.3, -H), flat=1.8,
+              soft=0.2, rim=(170, 180, 220), ambient=0.25)
     elif name == "sky_fog":
-        img = vgrad(H, W, [(0, (196, 198, 202)), (1, (225, 226, 228))])
-        ridges(img, 1, [(0.72, 18 * s, (186, 188, 192), 0), (0.80, 22 * s, (166, 168, 172), 0), (0.89, 18 * s, (140, 142, 146), 0)])
-        clouds(img, 7, 0.9, (226, 228, 230), (200, 202, 206), 0.55, top=0.4, bottom=1.1, soft=0.6)
+        img = vgrad(H, W, [(0, (164, 172, 182)), (1, (214, 218, 222))])
+        puffs(img, 7, 0.9, 0.2, 1.3, 1.2, (232, 234, 236), (190, 194, 200), 0.65, None, flat=4.0, soft=0.7, ambient=0.7)
     elif name == "sky_dawn":
-        img = vgrad(H, W, [(0, (40, 50, 120)), (0.35, (150, 90, 140)), (0.62, (250, 140, 90)), (0.75, (255, 200, 120)), (1, (255, 200, 120))])
-        glow(img, W * 0.55, H * 0.76, 30 * s, 120 * s, (255, 236, 170), halo=0.85)
-        clouds(img, 8, 0.25, (255, 170, 140), (170, 90, 110), 0.55, bottom=0.45)
-        ridges(img, 1, [(0.74, 18 * s, (120, 70, 80), 0), (0.81, 22 * s, (70, 40, 54), 0), (0.89, 18 * s, (30, 18, 26), 0)])
+        dx, dy = W * 0.55, H * 0.92
+        img = vgrad(H, W, [(0, (40, 62, 132)), (0.45, (150, 128, 170)), (0.8, (246, 166, 130)), (1, (255, 206, 150))])
+        sun(img, dx, dy, 18 * s, (255, 236, 190), halo=1.0)
+        puffs(img, 8, 0.30, 0.15, 0.75, 2.4, (255, 196, 160), (128, 92, 136), 0.85, (dx, dy), flat=4.0, rim=(255, 230, 190))
     elif name == "sky_dusk":
-        img = vgrad(H, W, [(0, (22, 26, 80)), (0.45, (74, 54, 130)), (0.72, (210, 100, 110)), (1, (240, 130, 110))])
-        glow(img, W * 0.62, H * 0.80, 18 * s, 110 * s, (255, 150, 120), core=0, halo=0.6)
-        clouds(img, 9, 0.2, (220, 130, 150), (110, 60, 110), 0.6, bottom=0.5)
-        stars(img, 10, int(60 * s), max_y=0.35, bright=0.7)
-        ridges(img, 1, [(0.74, 18 * s, (90, 50, 80), 0), (0.81, 22 * s, (50, 30, 54), 0), (0.89, 18 * s, (20, 12, 24), 0)])
+        dx, dy = W * 0.62, H * 0.95
+        img = vgrad(H, W, [(0, (16, 22, 70)), (0.45, (92, 62, 130)), (0.8, (226, 116, 110)), (1, (255, 168, 110))])
+        stars(img, 10, int(50 * s), max_y=0.28, bright=0.5)
+        sun(img, dx, dy, 16 * s, (255, 210, 160), halo=0.9)
+        puffs(img, 9, 0.28, 0.2, 0.8, 2.4, (250, 150, 150), (84, 52, 104), 0.85, (dx, dy), flat=4.0, rim=(255, 200, 160))
     elif name == "sky_night_clear":
-        img = vgrad(H, W, [(0, (6, 10, 32)), (0.7, (22, 34, 78)), (1, (30, 44, 90))])
-        stars(img, 11, int(420 * s), max_y=0.8)
-        clouds(img, 12, 0.35, (60, 70, 110), (20, 24, 50), 0.35)        # milky haze
-        glow(img, W * 0.78, H * 0.23, 13 * s, 60 * s, (245, 245, 238), halo=0.45)
-        ridges(img, 1, night_r)
+        img = vgrad(H, W, [(0, (3, 7, 24)), (0.6, (12, 24, 60)), (1, (30, 50, 96))])
+        stars(img, 11, int(420 * s), max_y=0.95, milky=True)
+        moon(img, W * 0.78, H * 0.18, 11 * s, 80 * s)
     elif name == "sky_night_partly":
-        img = vgrad(H, W, [(0, (10, 14, 40)), (0.7, (34, 44, 90)), (1, (40, 52, 98))])
-        stars(img, 13, int(250 * s), max_y=0.8)
-        glow(img, W * 0.80, H * 0.23, 13 * s, 60 * s, (245, 245, 238), halo=0.45)
-        clouds(img, 14, 0.5, (70, 78, 110), (20, 22, 40), 0.85)
-        ridges(img, 1, night_r)
+        img = vgrad(H, W, [(0, (6, 10, 32)), (0.6, (18, 30, 70)), (1, (36, 54, 100))])
+        stars(img, 13, int(260 * s), max_y=0.95)
+        mx, my = W * 0.80, H * 0.18
+        moon(img, mx, my, 11 * s, 80 * s)
+        puffs(img, 14, 0.40, 0.05, 1.05, 1.1, (70, 82, 116), (16, 22, 42), 0.78, (mx, my), flat=3.0,
+              soft=0.28, rim=(140, 152, 190), ambient=0.45)   # dark, soft, faint moonlit edges
     else:                                              # sky_night_overcast
-        img = vgrad(H, W, [(0, (20, 22, 28)), (1, (34, 36, 44))])
-        clouds(img, 15, 0.9, (44, 46, 54), (18, 19, 24), 0.8, soft=0.4)
-        ridges(img, 1, dark_r)
-    im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
-    return im.filter(ImageFilter.GaussianBlur(0.6 * s))
+        img = vgrad(H, W, [(0, (12, 14, 22)), (1, (34, 38, 52))])
+        puffs(img, 55, 0.8, -0.2, 1.2, 0.8, (40, 44, 58), (18, 20, 28), 0.8, None, flat=6.0, soft=0.5, ambient=0.6)
+        puffs(img, 15, 0.55, -0.2, 1.2, 1.2, (52, 58, 78), (14, 16, 24), 0.75, (W * 0.7, -H), flat=3.0,
+              soft=0.3, rim=(84, 92, 120), ambient=0.45)
+    y = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+    hz = np.exp(-((1 - y) / 0.22) ** 2) * (0.10 if name.startswith('sky_night') else 0.16)   # horizon haze
+    img = img + (255 - img) * hz
+    grain = (np.random.default_rng(99).random((H, W, 1)).astype(np.float32) - 0.5) * 3.0
+    return Image.fromarray(np.clip(img + grain, 0, 255).astype(np.uint8))
 
 
 def main():
@@ -192,7 +310,7 @@ def main():
         sheet.save(a.preview)
     if a.out:
         parts = [f"// Céus pré-renderizados {W}x{H} (JPEG, decodificados sob demanda na PSRAM).\n"
-                 "// Gerado por tools/sky_art.py (procedural: gradiente + nuvens fBm + montanhas).\n"
+                 "// Gerado por tools/sky_art.py (procedural: atmosfera, nuvens volumétricas, sem paisagem).\n"
                  "#include <stdint.h>\n#include <stddef.h>\n#include \"modules/clock/sky_images.h\"\n"]
         total = 0
         for n in NAMES:

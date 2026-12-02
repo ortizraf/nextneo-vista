@@ -73,7 +73,11 @@ void pathFor(char *out, size_t n, char kind, const char *cid);
 bool loadTrackHdr(const char *cid, TrackHdr &h, int16_t *pts, int maxPts);
 
 enum { ST_STREET, ST_DRAWN, ST_COUNT, ST_SAT = 9 };      // button cycles streets / drawing (satellite kept in code, unused)
+#if CONFIG_IDF_TARGET_ESP32P4                      // 5" 1280x720: the S3 map x2.25
+static constexpr int MAP_W = 640, MAP_H = 616;
+#else
 static constexpr int MAP_W = 284, MAP_H = 274;
+#endif
 void imagePath(char *out, size_t n, uint8_t style, const char *cid);
 
 bool f1Fetch();                           // network task: decides itself what is stale

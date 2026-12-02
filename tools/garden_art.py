@@ -1,9 +1,10 @@
 """Pre-renders the Garden ("Jardim") plants with depth (relief, light, gloss, contact
 shadows) and writes them as C arrays for the firmware.
 
-    <python with pillow + numpy> tools/garden_art.py [--preview out_dir]
+    <python with pillow + numpy> tools/garden_art.py [--board p4] [--preview out_dir]
 
-Writes esp32-s3/src/modules/garden/garden_art.cpp. Each picture is a JPEG (colour)
+Writes esp32-s3/src/modules/garden/garden_art.cpp; with --board p4 the same drawings at 2x
+(K = 2) into esp32-p4/src/modules/garden/garden_art.cpp (5" 1280x720). Each picture is a JPEG (colour)
 plus an RLE 4-bit alpha mask, decoded on the board only when the plant changes stage.
 Every primitive (petal, leaf, stem, sphere, ribbed body) is a height field: its normals
 are lit by one light from the upper left, so the shapes read as round 3D objects.
@@ -12,7 +13,9 @@ import io, math, os, sys
 import numpy as np
 from PIL import Image
 
-S = 3                                   # supersampling
+P4 = "--board" in sys.argv and sys.argv[sys.argv.index("--board") + 1] == "p4"
+K = 2 if P4 else 1                      # output pixels per drawing unit (P4: 2x pictures)
+S = 4 if P4 else 3                      # supersampling (drawing units -> internal pixels); S % K == 0
 LIGHT = np.array([-0.45, -0.70, 0.56]); LIGHT /= np.linalg.norm(LIGHT)
 HALF = LIGHT + np.array([0, 0, 1.0]); HALF /= np.linalg.norm(HALF)
 OUT_W, OUT_H = 220, 186                  # plant picture; stem foot at (110, OUT_H - 1)
@@ -63,8 +66,9 @@ class Canvas:
         self.a = mask + self.a * (1 - mask)
 
     def image(self):
-        a = self.a.reshape(self.h, S, self.w, S).mean((1, 3))
-        rgb = self.rgb.reshape(self.h, S, self.w, S, 3).mean((1, 3))
+        f = S // K
+        a = self.a.reshape(self.h * K, f, self.w * K, f).mean((1, 3))
+        rgb = self.rgb.reshape(self.h * K, f, self.w * K, f, 3).mean((1, 3))
         col = np.where(a[..., None] > 1e-4, rgb / np.maximum(a[..., None], 1e-4), 0)
         return np.clip(col, 0, 1), np.clip(a, 0, 1)
 
@@ -476,7 +480,7 @@ def butterfly_img(open_):
     return cv
 
 
-BACK_W, BACK_H = 480, 150             # backdrop strip: tree line + hedge, placed at y = 82 on the screen
+BACK_W, BACK_H = (640 if P4 else 480), 150   # backdrop strip: tree line + hedge (P4: 640 units = 1280 px)
 
 
 def backdrop_img():
@@ -501,7 +505,9 @@ def backdrop_img():
     farI, farA = far.image()
 
     near = Canvas(w, h)
-    for cx, cy, rx, ry in ((40, 70, 56, 46), (175, 62, 50, 44), (305, 76, 46, 40), (432, 66, 58, 46)):
+    crowns = [(40, 70, 56, 46), (175, 62, 50, 44), (305, 76, 46, 40), (432, 66, 58, 46)]
+    if P4: crowns += [(560, 72, 50, 42), (650, 64, 54, 46)]
+    for cx, cy, rx, ry in crowns:
         tube(near, [(cx + 4, h), (cx + 2, cy + ry * 0.4), (cx - 6, cy)], 7, 4, 0x2A2016, 0x5A4632, shadow=0.2)
         crown(near, cx, cy, rx, ry, [0x7CAE50, 0x5A963C, 0x427A32, 0x2E6028, 0x1E441C], 260, 3.5, 8)
     for x in range(-10, w + 20, 18):           # hedge: rounded clipped bushes
@@ -511,11 +517,11 @@ def backdrop_img():
     blur = lambda a, r: box_blur(box_blur(a, r), r)
     haze = hexrgb(0xBFD6E4)
     farI = mix(farI, haze, 0.22)
-    fa = blur(farA, 4); fc = np.dstack([blur(farI[..., i] * farA, 4) for i in range(3)])
-    na = blur(nearA, 2); nc = np.dstack([blur(nearI[..., i] * nearA, 2) for i in range(3)])
+    fa = blur(farA, 4 * K); fc = np.dstack([blur(farI[..., i] * farA, 4 * K) for i in range(3)])
+    na = blur(nearA, 2 * K); nc = np.dstack([blur(nearI[..., i] * nearA, 2 * K) for i in range(3)])
     a = na + fa * (1 - na)                      # near over far (premultiplied)
     col = nc + fc * (1 - na[..., None])
-    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    yy, xx = np.mgrid[0:h * K, 0:w * K].astype(float) / K
     ground = np.clip((yy - (h - 22)) / 6, 0, 1)  # bottom rows solid lawn-dark, to meet the lawn
     col = col + (hexrgb(0x2E5A2C) * ground[..., None]) * (1 - a[..., None]); a = a + ground * (1 - a)
     for i in range(26):                         # bokeh flowers in the hedge
@@ -534,10 +540,10 @@ def encode(cv, name, crop=True):
     col, a = cv.image()
     if crop:                                             # trim empty margins (keeps the foot position known)
         ys, xs = np.nonzero(a > 0.02)
-        x0, x1, y0 = max(0, xs.min() - 1), min(cv.w, xs.max() + 2), max(0, ys.min() - 1)
-        y1 = cv.h
+        x0, x1, y0 = max(0, xs.min() - 1), min(col.shape[1], xs.max() + 2), max(0, ys.min() - 1)
+        y1 = col.shape[0]
     else:
-        x0, x1, y0, y1 = 0, cv.w, 0, cv.h
+        x0, x1, y0, y1 = 0, col.shape[1], 0, col.shape[0]
     col, a = col[y0:y1, x0:x1], a[y0:y1, x0:x1]
     # bleed colours into transparent pixels so JPEG edges carry no dark fringe
     pm = col * a[..., None]; aa = a.copy()
@@ -601,7 +607,7 @@ def main():
     body.append("const GardenArt kGardenPot = " + ent(pics[-4])[2:-1] + ";")
     body.append("const GardenArt kGardenFly[2] = {" + ent(pics[-3])[2:-1] + ", " + ent(pics[-2])[2:-1] + "};")
     body.append("const GardenArt kGardenBackdrop = " + ent(pics[-1])[2:-1] + ";")
-    out = os.path.join(root, "esp32-s3/src/modules/garden/garden_art.cpp")
+    out = os.path.join(root, ("esp32-p4" if P4 else "esp32-s3") + "/src/modules/garden/garden_art.cpp")
     open(out, "w").write("\n".join(body) + "\n")
     total = sum(len(p["jpg"]) + len(p["rle"]) for p in pics)
     print(f"{len(pics)} imagens, {total / 1024:.0f} KB -> {out}")

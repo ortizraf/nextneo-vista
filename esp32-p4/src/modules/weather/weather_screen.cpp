@@ -380,28 +380,126 @@ static lv_obj_t *rainRow(lv_obj_t *card, int y, lv_obj_t **label) {
   return row;
 }
 
+// Hourly view (P4 only): 8 full-width columns over one panel, a smooth temperature
+// curve with the value over each point, and rain-chance bars along the bottom.
+static lv_obj_t *hourLine, *hourDot[8], *hourBar[8];
+static lv_point_precise_t hourPts[8 * 8];
+static const int HP_W = SCR_W - 2 * u(14), HP_H = SCR_H - u(42) - u(40) - u(10), HP_COL = HP_W / 8;
+static const int HC_TOP = u(98), HC_BOT = u(160);        // curve band
+static const int HB_BOT = HP_H - u(24), HB_MAX = u(30);         // rain bars
+
 static void build_hours(lv_obj_t *t) {
-  lv_obj_set_style_bg_color(t, lv_color_hex(0x050A14), 0);      // very light veil: lists stay readable
+  lv_obj_set_style_bg_color(t, lv_color_hex(0x050A14), 0);
   lv_obj_set_style_bg_opa(t, LV_OPA_20, 0);
   lv_obj_set_scrollable(t, false);
+  lv_obj_set_style_pad_all(t, 0, 0);                    // panel geometry is absolute
   lv_obj_t *title = makeLabel(t, T("Previsão por hora", "Hourly forecast"), fontP4(u(20)), 0xEAF2FF);
   lv_obj_set_pos(title, u(82), u(8));
   lv_obj_t *every = makeLabel(t, T("a cada 3 h", "every 3 h"), fontP4(u(14)), 0x8FA6C2);
   lv_obj_align(every, LV_ALIGN_TOP_RIGHT, -u(16), u(13));
 
-  lv_obj_t *strip = lv_obj_create(t);
-  lv_obj_set_size(strip, SCR_W - 2 * u(14), u(226));   // full 1280 px width
-  lv_obj_set_pos(strip, u(14), u(40));
-  styleForecastStrip(strip);
+  lv_obj_t *panel = lv_obj_create(t);
+  lv_obj_set_size(panel, HP_W, HP_H);
+  lv_obj_set_pos(panel, u(14), u(40));
+  lv_obj_set_style_bg_color(panel, lv_color_hex(0x16233A), 0);
+  lv_obj_set_style_bg_opa(panel, LV_OPA_60, 0);
+  lv_obj_set_style_radius(panel, u(14), 0);
+  lv_obj_set_style_border_width(panel, 0, 0);
+  lv_obj_set_style_pad_all(panel, 0, 0);
+  lv_obj_set_scrollable(panel, false);
+  lv_obj_set_clickable(panel, false);
+  // "Now" column highlight.
+  lv_obj_t *hl = lv_obj_create(panel);
+  lv_obj_set_size(hl, HP_COL - u(8), HP_H - u(12));
+  lv_obj_set_pos(hl, u(4), u(6));
+  lv_obj_set_style_bg_color(hl, lv_color_hex(0x5AA9FF), 0);
+  lv_obj_set_style_bg_opa(hl, LV_OPA_10, 0);
+  lv_obj_set_style_radius(hl, u(10), 0);
+  lv_obj_set_style_border_width(hl, 0, 0);
+  lv_obj_set_clickable(hl, false);
+  // Rain baseline.
+  lv_obj_t *base = lv_obj_create(panel);
+  lv_obj_set_size(base, HP_W - u(24), 2);
+  lv_obj_set_pos(base, u(12), HB_BOT);
+  lv_obj_set_style_bg_color(base, lv_color_hex(0x7FB6E8), 0);
+  lv_obj_set_style_bg_opa(base, LV_OPA_30, 0);
+  lv_obj_set_style_border_width(base, 0, 0);
+
+  hourLine = lv_line_create(panel);
+  lv_obj_set_style_line_width(hourLine, u(2), 0);
+  lv_obj_set_style_line_color(hourLine, lv_color_hex(0xFFD27A), 0);
+  lv_obj_set_style_line_rounded(hourLine, true, 0);
+
   for (int i = 0; i < 8; i++) {
-    lv_obj_t *card = hourCard[i] = makeForecastCard(strip, u(196), i == 0);
-    hourTime[i] = centeredLabel(card, fontP4(u(14)), i == 0 ? 0xFFFFFF : 0xAFC0D6, u(6));
-    hourArt[i] = NULL;                                   // icon drawn at (14, 40), 48 px
-    hourCond[i] = makeLabel(card, "", fontP4(u(14)), 0xDCE8F7);
+    lv_obj_t *col = hourCard[i] = lv_obj_create(panel);    // transparent column
+    lv_obj_set_size(col, HP_COL, HP_H);
+    lv_obj_set_pos(col, i * HP_COL, 0);
+    lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(col, 0, 0);
+    lv_obj_set_style_pad_all(col, 0, 0);
+    lv_obj_set_scrollable(col, false);
+    lv_obj_set_clickable(col, false);
+    hourTime[i] = makeLabel(col, "", fontP4(u(14)), i == 0 ? 0xFFFFFF : 0xAFC0D6);
+    lv_obj_align(hourTime[i], LV_ALIGN_TOP_MID, 0, u(8));
+    hourArt[i] = NULL;                                      // icon at top, 40 px
+    hourCond[i] = makeLabel(col, "", fontP4(u(14)), 0xDCE8F7);
     lv_obj_set_hidden(hourCond[i], true);
-    hourTemp[i] = centeredLabel(card, fontP4(u(20)), 0xFFFFFF, u(110));
-    rainRow(card, u(148), &hourRain[i]);
+    hourTemp[i] = makeLabel(col, "", fontP4(u(20)), 0xFFFFFF);
+    hourBar[i] = lv_obj_create(col);
+    lv_obj_set_width(hourBar[i], u(14));
+    lv_obj_set_style_bg_color(hourBar[i], lv_color_hex(0x4F9BEA), 0);
+    lv_obj_set_style_bg_grad_color(hourBar[i], lv_color_hex(0x8CC8FF), 0);
+    lv_obj_set_style_bg_grad_dir(hourBar[i], LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_radius(hourBar[i], u(3), 0);
+    lv_obj_set_style_border_width(hourBar[i], 0, 0);
+    lv_obj_set_clickable(hourBar[i], false);
+    hourRain[i] = makeLabel(col, "", fontP4(u(12)), RAIN_COLOR);
+    lv_obj_align(hourRain[i], LV_ALIGN_TOP_MID, 0, HB_BOT + u(4));
+    hourDot[i] = lv_obj_create(panel);
+    lv_obj_set_size(hourDot[i], u(7), u(7));
+    lv_obj_set_style_radius(hourDot[i], LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(hourDot[i], lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_width(hourDot[i], u(2), 0);
+    lv_obj_set_style_border_color(hourDot[i], lv_color_hex(0xFFD27A), 0);
+    lv_obj_set_clickable(hourDot[i], false);
   }
+}
+
+// Lays out the curve, dots, temperature labels and rain bars for n hourly points.
+static void layoutHourChart(int n, const float *temp, const int *rain) {
+  if (n < 1) { lv_obj_set_hidden(hourLine, true); return; }
+  float lo = temp[0], hi = temp[0];
+  for (int i = 1; i < n; i++) { lo = fminf(lo, temp[i]); hi = fmaxf(hi, temp[i]); }
+  if (hi - lo < 4) { float m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
+  float px[8], py[8];
+  for (int i = 0; i < n; i++) {
+    px[i] = i * HP_COL + HP_COL / 2.0f;
+    py[i] = HC_BOT - (temp[i] - lo) / (hi - lo) * (HC_BOT - HC_TOP);
+    lv_obj_set_pos(hourDot[i], (int)px[i] - u(7) / 2, (int)py[i] - u(7) / 2);
+    lv_obj_align(hourTemp[i], LV_ALIGN_TOP_MID, 0, (int)py[i] - u(30));
+    int bh = max(rain[i] > 0 ? u(2) : 0, rain[i] * HB_MAX / 100);
+    lv_obj_set_height(hourBar[i], bh);
+    lv_obj_set_hidden(hourBar[i], bh == 0);
+    lv_obj_align(hourBar[i], LV_ALIGN_TOP_MID, 0, HB_BOT - bh);
+    lv_obj_set_hidden(hourDot[i], false);
+  }
+  for (int i = n; i < 8; i++) lv_obj_set_hidden(hourDot[i], true);
+  // Catmull-Rom spline through the points: 8 segments per interval.
+  int k = 0;
+  for (int i = 0; i + 1 < n; i++) {
+    const int i0 = i ? i - 1 : i, i3 = i + 2 < n ? i + 2 : i + 1;
+    for (int s = 0; s < 8; s++) {
+      const float t = s / 8.0f, t2 = t * t, t3 = t2 * t;
+      auto cr = [&](const float *v) {
+        return 0.5f * (2 * v[i] + (-v[i0] + v[i + 1]) * t + (2 * v[i0] - 5 * v[i] + 4 * v[i + 1] - v[i3]) * t2 +
+                       (-v[i0] + 3 * v[i] - 3 * v[i + 1] + v[i3]) * t3);
+      };
+      hourPts[k++] = {cr(px), cr(py)};
+    }
+  }
+  hourPts[k++] = {px[n - 1], py[n - 1]};
+  lv_line_set_points(hourLine, hourPts, k);
+  lv_obj_set_hidden(hourLine, false);
 }
 
 static void build_days(lv_obj_t *t) {
@@ -602,7 +700,7 @@ static void updateWeatherScreen() {
         const int hkey = hcode[i] * 2 + !hday[i];               // icon changes with day/night too
         if (renderedHourCodes[i] != hkey) {
           if (hourArt[i]) lv_obj_del(hourArt[i]);
-          hourArt[i] = makeWeatherIcon(hourCard[i], u(14), u(40), u(48), hcode[i], !hday[i]);
+          hourArt[i] = makeWeatherIcon(hourCard[i], (HP_COL - u(36)) / 2, u(28), u(36), hcode[i], !hday[i]);
           renderedHourCodes[i] = hkey;
         }
         lv_obj_set_hidden(hourCard[i], false);
@@ -610,6 +708,7 @@ static void updateWeatherScreen() {
         lv_obj_set_hidden(hourCard[i], true);
       }
     }
+    layoutHourChart(hourCount < 8 ? hourCount : 8, htemp, hrain);
     if (renderedCode != code * 2 + !isDay) {
       renderedCode = code * 2 + !isDay;
       // Change the scene colours to suit the current condition.

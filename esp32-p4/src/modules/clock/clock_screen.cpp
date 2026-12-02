@@ -312,10 +312,12 @@ static void updateScene(const struct tm &ti) {
   }
   for (int i = 0; i < DROPS; ++i) show(drop[i], i < kRainDrops[lvl]);
   if (lvl < 3) for (int k = 0; k < SPLASH; ++k) { splashStart[k] = 0; show(splash[k], false); }
-  for (int i = 0; i < FOG; ++i) show(fog[i], skyOn && isFog(wxCode));
+  // P4: clouds and fog are painted into the 1280x720 skies (tools/sky_art.py); the flat
+  // LVGL shapes that drifted over the photo made it look washed out, so they stay hidden.
+  for (int i = 0; i < FOG; ++i) show(fog[i], false);
   // Drifting clouds over the clear / partly cloudy photos: few for "poucas nuvens",
   // more for "parcialmente nublado". Dimmer and bluer at night.
-  cloudsShown = !skyOn ? 0 : wxCode == 1 ? 2 : wxCode == 2 ? CLOUDS : 0;
+  cloudsShown = 0;
   for (int i = 0; i < CLOUDS; ++i) {
     lv_obj_set_style_bg_color(cloud[i], lv_color_hex(night ? 0x9AA6BC : 0xFFFFFF), 0);
     lv_obj_set_style_bg_opa(cloud[i], night ? LV_OPA_20 : LV_OPA_30, 0);

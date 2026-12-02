@@ -1,5 +1,5 @@
-// Menu principal da P4 (5", 1280x720): todos os apps numa página só (grade 7 x 2), com
-// relógio e data grandes no topo. Mesmos ícones desenhados da S3 (modules/menu/menu.cpp
+// Menu principal da P4 (5", 1280x720): grade de 6 x 3 ícones por página, na ordem da S3;
+// passando de 18 apps, o resto vai para a página 2 (deslize para o lado, bolinhas embaixo). Mesmos ícones desenhados da S3 (modules/menu/menu.cpp
 // em ../esp32-s3), agora a 128 px: as medidas do desenho original (caixa de 72) passam
 // por K(), então ficam nítidos em vez de ampliados.
 // Desempenho: a grade (~150 objetos com gradiente e sombra) é desenhada uma vez numa
@@ -13,46 +13,60 @@
 #include "app_screens.h"
 #include "core/fonts_p4.h"
 #include "core/screen_registry.h"
+#include "modules/garden/garden.h"
 #include "modules/servers/servers.h"
 #include "services/app_log.h"
 
-static const int ICON = dp(72);                 // 128 px
-static const int TILE_W = dp(90), TILE_H = ICON + dp(30);
-static const int COLS = 7, ROWS = 2, GAP_X = dp(6), GAP_Y = dp(22);
+static const int ICON = dp(78);                 // ~139 px
+static const int TILE_W = dp(106), TILE_H = ICON + dp(32);
+static const int COLS = 6, ROWS = 3, PER_PAGE = COLS * ROWS, GAP_X = dp(6), GAP_Y = dp(12);
+static constexpr int MAX_PAGES = 3;
 static inline int K(float v) { return (int)lroundf(v * ICON / 72.0f); }   // desenho base 72 -> ICON
 
-static lv_obj_t *mainMenu, *menuGrid, *menuSnapImg, *menuClock, *menuDate, *menuWifi, *menuServersBadge;
+static lv_obj_t *mainMenu, *menuStrip, *menuWifi, *menuServersBadge, *menuGardenBadge;
+static lv_obj_t *menuGrids[MAX_PAGES], *menuSnapImgs[MAX_PAGES], *menuDots[MAX_PAGES];
+static lv_draw_buf_t *menuSnaps[MAX_PAGES];
+static int menuPages = 1, menuCurPage = 0, menuTileCount = 0;
 static lv_obj_t *menuCalDay, *menuCalWeek;
-static lv_draw_buf_t *menuSnap;
-static constexpr int ART_MAX = 32;
+static constexpr int ART_MAX = 64;
 static lv_obj_t *menuArt[ART_MAX];
 static int menuArtN = 0, menuSnapKey = -100;
 
+// Each page's grid is drawn once into a picture (lv_snapshot); the tiles stay as touch areas.
+static void snapPage(int p) {
+  lv_obj_t *g = menuGrids[p];
+  if (menuSnapImgs[p]) lv_obj_set_hidden(menuSnapImgs[p], true);
+  for (int i = 0; i < menuArtN; ++i) if (lv_obj_get_parent(lv_obj_get_parent(menuArt[i])) == g) lv_obj_set_hidden(menuArt[i], false);
+  lv_obj_update_layout(g);
+  lv_draw_buf_t *nb = lv_snapshot_take(g, LV_COLOR_FORMAT_ARGB8888);
+  if (!nb) return;
+  if (!menuSnapImgs[p]) {
+    menuSnapImgs[p] = lv_image_create(g);
+    lv_obj_add_flag(menuSnapImgs[p], LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_pos(menuSnapImgs[p], 0, 0);
+    lv_obj_set_clickable(menuSnapImgs[p], false);
+  }
+  lv_image_set_src(menuSnapImgs[p], nb);
+  lv_obj_move_background(menuSnapImgs[p]);
+  if (menuSnaps[p]) lv_draw_buf_destroy(menuSnaps[p]);
+  menuSnaps[p] = nb;
+  lv_obj_set_hidden(menuSnapImgs[p], false);
+  for (int i = 0; i < menuArtN; ++i) if (lv_obj_get_parent(lv_obj_get_parent(menuArt[i])) == g) lv_obj_set_hidden(menuArt[i], true);
+}
 static void refreshMenuSnapshot(int key) {
   menuSnapKey = key;
   const uint32_t t0 = millis();
-  const bool badge = menuServersBadge && !lv_obj_is_hidden(menuServersBadge);
-  if (badge) lv_obj_set_hidden(menuServersBadge, true);   // live overlay, not baked in
-  if (menuSnapImg) lv_obj_set_hidden(menuSnapImg, true);
-  for (int i = 0; i < menuArtN; ++i) lv_obj_set_hidden(menuArt[i], false);
-  lv_obj_update_layout(menuGrid);
-  lv_draw_buf_t *nb = lv_snapshot_take(menuGrid, LV_COLOR_FORMAT_ARGB8888);
-  if (nb) {
-    if (!menuSnapImg) {
-      menuSnapImg = lv_image_create(menuGrid);
-      lv_obj_add_flag(menuSnapImg, LV_OBJ_FLAG_IGNORE_LAYOUT);
-      lv_obj_set_pos(menuSnapImg, 0, 0);
-      lv_obj_set_clickable(menuSnapImg, false);
-    }
-    lv_image_set_src(menuSnapImg, nb);
-    lv_obj_move_background(menuSnapImg);
-    if (menuSnap) lv_draw_buf_destroy(menuSnap);
-    menuSnap = nb;
-    lv_obj_set_hidden(menuSnapImg, false);
-    for (int i = 0; i < menuArtN; ++i) lv_obj_set_hidden(menuArt[i], true);
-  }
-  if (badge) lv_obj_set_hidden(menuServersBadge, false);
-  LogV.printf("Menu: imagem %s em %lums\n", nb ? "gerada" : "FALHOU", (unsigned long)(millis() - t0));
+  lv_obj_t *badges[2] = {menuServersBadge, menuGardenBadge};
+  bool shown[2];
+  for (int k = 0; k < 2; ++k) { shown[k] = badges[k] && !lv_obj_is_hidden(badges[k]); if (shown[k]) lv_obj_set_hidden(badges[k], true); }
+  for (int p = 0; p < menuPages; ++p) snapPage(p);
+  for (int k = 0; k < 2; ++k) if (shown[k]) lv_obj_set_hidden(badges[k], false);
+  LogV.printf("Menu: %d p\xC3\xA1gina(s) em %lums\n", menuPages, (unsigned long)(millis() - t0));
+}
+
+static void showPageDots() {
+  for (int p = 0; p < menuPages; ++p)
+    lv_obj_set_style_bg_opa(menuDots[p], p == menuCurPage ? LV_OPA_COVER : LV_OPA_40, 0);
 }
 
 static void renderMenu() {
@@ -62,10 +76,7 @@ static void renderMenu() {
   renderWifiIndicator(menuWifi, up);
   struct tm ti;
   if (localNow(&ti)) {
-    char b[48];
-    strftime(b, sizeof b, cfg.h24 ? "%H:%M" : "%I:%M", &ti); setLabelIfChanged(menuClock, b);
-    snprintf(b, sizeof b, "%s, %d %s", weekdayLong(ti.tm_wday), ti.tm_mday, monthLong(ti.tm_mon));
-    setLabelIfChanged(menuDate, b);
+    char b[8];
     setLabelIfChanged(menuCalWeek, weekdayUpper(ti.tm_wday));
     snprintf(b, sizeof b, "%d", ti.tm_mday); setLabelIfChanged(menuCalDay, b);
     if (menuSnapKey != ti.tm_mday) refreshMenuSnapshot(ti.tm_mday);
@@ -73,6 +84,10 @@ static void renderMenu() {
   if (menuServersBadge) {
     const bool alert = serversAlert();
     if (alert == lv_obj_is_hidden(menuServersBadge)) lv_obj_set_hidden(menuServersBadge, !alert);
+  }
+  if (menuGardenBadge) {
+    const bool thirsty = gardenNeedsWater();
+    if (thirsty == lv_obj_is_hidden(menuGardenBadge)) lv_obj_set_hidden(menuGardenBadge, !thirsty);
   }
 }
 
@@ -269,8 +284,11 @@ static const char *menuCaption(const char *key) {
   return key;
 }
 
-static lv_obj_t *menuTile(lv_obj_t *parent, const char *symbol, const char *caption, uint32_t tileColor, ScreenID target) {
-  lv_obj_t *tile = lv_button_create(parent);
+static lv_obj_t *menuTile(const char *symbol, const char *caption, uint32_t tileColor, ScreenID target) {
+  const int page = menuTileCount++ / PER_PAGE;            // 19th app -> page 2
+  if (page >= MAX_PAGES) return nullptr;
+  if (page + 1 > menuPages) menuPages = page + 1;
+  lv_obj_t *tile = lv_button_create(menuGrids[page]);
   lv_obj_set_size(tile, TILE_W, TILE_H);
   lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, 0);
   lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, LV_STATE_PRESSED);
@@ -324,6 +342,25 @@ static lv_obj_t *menuTile(lv_obj_t *parent, const char *symbol, const char *capt
   return tile;
 }
 
+static lv_obj_t *badge(lv_obj_t *tile, uint32_t color, int size) {
+  lv_obj_t *b = lv_obj_create(tile);
+  lv_obj_set_size(b, size, size);
+  lv_obj_align(b, LV_ALIGN_TOP_MID, ICON / 2 - dp(4), -dp(4));
+  lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
+  lv_obj_set_style_border_color(b, lv_color_hex(0x06163C), 0);
+  lv_obj_set_style_border_width(b, dp(2), 0);
+  lv_obj_set_style_pad_all(b, 0, 0);
+  lv_obj_set_scrollable(b, false); lv_obj_set_clickable(b, false);
+  lv_obj_set_hidden(b, true);
+  return b;
+}
+
+static void stripScrolled(lv_event_t *) {
+  const int p = (lv_obj_get_scroll_x(menuStrip) + SCR_W / 2) / SCR_W;
+  if (p != menuCurPage && p >= 0 && p < menuPages) { menuCurPage = p; showPageDots(); }
+}
+
 static void buildMenuScreen(lv_obj_t *scr) {
   mainMenu = lv_obj_create(scr);
   lv_obj_set_size(mainMenu, SCR_W, SCR_H);
@@ -337,55 +374,69 @@ static void buildMenuScreen(lv_obj_t *scr) {
   lv_obj_set_style_bg_opa(mainMenu, LV_OPA_COVER, 0);
   lv_obj_set_scrollable(mainMenu, false);
 
-  // header: big clock + date on the left, Wi-Fi on the right
-  menuClock = makeLabel(mainMenu, "--:--", FONT_XL, 0xF4F8FF);
-  lv_obj_set_pos(menuClock, dp(28), dp(14));
-  menuDate = makeLabel(mainMenu, "", FONT_M, 0xA9C4EC);
-  lv_obj_align_to(menuDate, menuClock, LV_ALIGN_OUT_RIGHT_BOTTOM, dp(14), -dp(8));
-  menuWifi = makeLabel(mainMenu, LV_SYMBOL_WIFI, &lv_font_montserrat_36, 0xF07878);
-  lv_obj_align(menuWifi, LV_ALIGN_TOP_RIGHT, -dp(24), dp(22));
-
-  // grid: all apps on one page (7 x 2)
-  menuGrid = lv_obj_create(mainMenu);
-  lv_obj_set_size(menuGrid, COLS * TILE_W + (COLS - 1) * GAP_X, ROWS * TILE_H + (ROWS - 1) * GAP_Y);
-  lv_obj_align(menuGrid, LV_ALIGN_CENTER, 0, dp(30));
-  lv_obj_set_style_bg_opa(menuGrid, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(menuGrid, 0, 0);
-  lv_obj_set_style_pad_all(menuGrid, 0, 0);
-  lv_obj_set_style_pad_row(menuGrid, GAP_Y, 0);
-  lv_obj_set_style_pad_column(menuGrid, GAP_X, 0);
-  lv_obj_set_flex_flow(menuGrid, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_scrollable(menuGrid, false);
-  lv_obj_set_clickable(menuGrid, false);
-
-  menuTile(menuGrid, "", "Rel\xC3\xB3gio", 0x22252B, SCREEN_CLOCK);
-  menuTile(menuGrid, "", "Clima", 0x078BDD, SCREEN_WEATHER);
-  menuTile(menuGrid, "", "Calend\xC3\xA1rio", 0xF8F8FA, SCREEN_CALENDARIO);
-  menuTile(menuGrid, "", "Finan\xC3\xA7" "as", 0x15171D, SCREEN_FINANCE);
-  menuTile(menuGrid, "", "Fotos", 0x39B982, SCREEN_PHOTOS);
-  menuTile(menuGrid, "", "C\xC3\xA9u", 0x1B2C5E, SCREEN_SKY);
-  menuTile(menuGrid, "", "Arte", 0x07112A, SCREEN_ART);
-  menuTile(menuGrid, "", "Radar", 0x126E58, SCREEN_FLIGHT_RADAR);
-  menuTile(menuGrid, "", "Aeroporto", 0x0B1A2E, SCREEN_AIRPORT);
-  menuTile(menuGrid, "", "F1", 0x15171D, SCREEN_F1);
-  menuTile(menuGrid, "", "Futebol", 0x167A36, SCREEN_FOOTBALL);
-  menuTile(menuGrid, "", "Jardim", 0x2E7A3A, SCREEN_GARDEN);
-  {
-    lv_obj_t *srv = menuTile(menuGrid, "", "Servidores", 0x2E3A4C, SCREEN_SERVERS);
-    menuServersBadge = lv_obj_create(srv);              // red dot when a server is offline
-    lv_obj_set_size(menuServersBadge, dp(16), dp(16));
-    lv_obj_align(menuServersBadge, LV_ALIGN_TOP_RIGHT, -dp(4), -dp(4));
-    lv_obj_set_style_radius(menuServersBadge, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(menuServersBadge, lv_color_hex(0xF0453A), 0);
-    lv_obj_set_style_border_color(menuServersBadge, lv_color_hex(0x06163C), 0);
-    lv_obj_set_style_border_width(menuServersBadge, dp(2), 0);
-    lv_obj_set_clickable(menuServersBadge, false);
-    lv_obj_set_hidden(menuServersBadge, true);
+  // pages side by side in a strip that scrolls one page at a time
+  menuStrip = lv_obj_create(mainMenu);
+  lv_obj_set_size(menuStrip, SCR_W, SCR_H); lv_obj_set_pos(menuStrip, 0, 0);
+  lv_obj_set_style_bg_opa(menuStrip, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(menuStrip, 0, 0); lv_obj_set_style_pad_all(menuStrip, 0, 0);
+  lv_obj_set_style_radius(menuStrip, 0, 0);
+  lv_obj_set_scroll_dir(menuStrip, LV_DIR_HOR);
+  lv_obj_set_scroll_snap_x(menuStrip, LV_SCROLL_SNAP_START);
+  lv_obj_add_flag(menuStrip, LV_OBJ_FLAG_SCROLL_ONE);
+  lv_obj_set_scrollbar_mode(menuStrip, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_add_event_cb(menuStrip, stripScrolled, LV_EVENT_SCROLL_END, NULL);
+  const int gridW = COLS * TILE_W + (COLS - 1) * GAP_X, gridH = ROWS * TILE_H + (ROWS - 1) * GAP_Y;
+  for (int p = 0; p < MAX_PAGES; ++p) {
+    lv_obj_t *g = menuGrids[p] = lv_obj_create(menuStrip);
+    lv_obj_set_size(g, gridW, gridH);
+    lv_obj_set_pos(g, p * SCR_W + (SCR_W - gridW) / 2, (SCR_H - dp(14) - gridH) / 2);
+    lv_obj_set_style_bg_opa(g, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(g, 0, 0); lv_obj_set_style_pad_all(g, 0, 0);
+    lv_obj_set_style_pad_row(g, GAP_Y, 0); lv_obj_set_style_pad_column(g, GAP_X, 0);
+    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_scrollable(g, false); lv_obj_set_clickable(g, false);
+    lv_obj_add_flag(g, LV_OBJ_FLAG_EVENT_BUBBLE);
   }
-  menuTile(menuGrid, "", "Ajustes", 0x8993A3, SCREEN_SETTINGS);
+
+  // same order as the 3.5" menu
+  menuTile("", "Finan\xC3\xA7" "as", 0x15171D, SCREEN_FINANCE);
+  menuTile("", "Fotos", 0x39B982, SCREEN_PHOTOS);
+  if (lv_obj_t *srv = menuTile("", "Servidores", 0x2E3A4C, SCREEN_SERVERS)) menuServersBadge = badge(srv, 0xF0453A, dp(18));
+  menuTile("", "Ajustes", 0x8993A3, SCREEN_SETTINGS);
+  menuTile("", "Calend\xC3\xA1rio", 0xF8F8FA, SCREEN_CALENDARIO);
+  menuTile("", "Radar", 0x126E58, SCREEN_FLIGHT_RADAR);
+  menuTile("", "Clima", 0x078BDD, SCREEN_WEATHER);
+  menuTile("", "Rel\xC3\xB3gio", 0x22252B, SCREEN_CLOCK);
+  menuTile("", "Aeroporto", 0x0B1A2E, SCREEN_AIRPORT);
+  menuTile("", "C\xC3\xA9u", 0x1B2C5E, SCREEN_SKY);
+  if (lv_obj_t *gdn = menuTile("", "Jardim", 0x2E7A3A, SCREEN_GARDEN)) {
+    menuGardenBadge = badge(gdn, 0x2A9BF0, dp(26));       // blue drop: the plant needs water
+    lv_obj_t *drop = makeLabel(menuGardenBadge, LV_SYMBOL_TINT, FONT_S, 0xFFFFFF); lv_obj_center(drop);
+  }
+  menuTile("", "Arte", 0x07112A, SCREEN_ART);
+  menuTile("", "F1", 0x15171D, SCREEN_F1);
+  menuTile("", "Futebol", 0x167A36, SCREEN_FOOTBALL);
+
+  // unused pages out of the strip; page dots only when there is more than one page
+  for (int p = menuPages; p < MAX_PAGES; ++p) { lv_obj_delete(menuGrids[p]); menuGrids[p] = nullptr; }
+  for (int p = 0; p < menuPages; ++p) {
+    lv_obj_t *d = menuDots[p] = lv_obj_create(mainMenu);
+    lv_obj_set_size(d, dp(9), dp(9));
+    lv_obj_set_pos(d, SCR_W / 2 - menuPages * dp(10) + p * dp(20) + dp(5), SCR_H - dp(16));
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(d, lv_color_white(), 0);
+    lv_obj_set_style_border_width(d, 0, 0);
+    lv_obj_set_clickable(d, false);
+    lv_obj_set_hidden(d, menuPages < 2);
+  }
+  showPageDots();
+  menuWifi = makeLabel(mainMenu, LV_SYMBOL_WIFI, FONT_S, 0xF07878);       // small, top-right
+  lv_obj_align(menuWifi, LV_ALIGN_TOP_RIGHT, -dp(8), dp(4));
 }
 
+static void menuOnEnter() { lv_obj_scroll_to_x(menuStrip, menuCurPage * SCR_W, LV_ANIM_OFF); }
+
 const ScreenLifecycle kMenuScreen = {
-  SCREEN_MENU, "menu", &mainMenu, buildMenuScreen, nullptr, nullptr, renderMenu,
+  SCREEN_MENU, "menu", &mainMenu, buildMenuScreen, menuOnEnter, nullptr, renderMenu,
   nullptr, 0, 0, nullptr, 0, nullptr,
 };

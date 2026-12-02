@@ -82,7 +82,10 @@ static bool panelBegin() {
   // draw_bitmap copia de forma síncrona
   esp_lcd_dpi_panel_config_t dpiCfg = {};
   dpiCfg.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT;
-  dpiCfg.dpi_clock_freq_mhz = 58;
+  // 48 MHz = ~46 Hz (800 x 1318 per frame). The DPI DMA reads the framebuffer from PSRAM
+  // all the time; at 58 MHz (~55 Hz) the panel flashed light blue when Wi-Fi, flash writes
+  // (photo upload) and full-screen redraws competed for PSRAM bandwidth.
+  dpiCfg.dpi_clock_freq_mhz = 48;
   dpiCfg.virtual_channel = 0;
   dpiCfg.in_color_format = LCD_COLOR_FMT_RGB565;
   dpiCfg.num_fbs = 2;

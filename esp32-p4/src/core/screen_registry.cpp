@@ -13,5 +13,10 @@ const ScreenLifecycle *const kScreenTable[] = {
   &kAirportScreen,
   &kPhotosScreen,
   &kSkyScreen,
+  &kServersScreen,
+  &kF1Screen,
+  &kFootballScreen,
+  &kGardenScreen,
+  &kArtScreen,
 };
 const uint8_t kScreenTableCount = sizeof(kScreenTable) / sizeof(kScreenTable[0]);
