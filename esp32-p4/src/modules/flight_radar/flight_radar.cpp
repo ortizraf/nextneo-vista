@@ -771,7 +771,7 @@ void buildScope(lv_obj_t *screen) {
     lv_obj_set_style_border_width(ring, n == 3 ? u(2) : u(1), 0);
     lv_obj_set_style_border_opa(ring, n == 3 ? LV_OPA_COVER : LV_OPA_60, 0);
     ringLabel[n - 1] = makeText(screen, "", fontP4(u(14)), C_MUTED);
-    lv_obj_set_pos(ringLabel[n - u(1)], SCOPE_CX + d / 2 * 707 / 1000 + u(2), SCOPE_CY + d / 2 * 707 / 1000 - u(4));
+    lv_obj_set_pos(ringLabel[n - 1], SCOPE_CX + d / 2 * 707 / 1000 + u(2), SCOPE_CY + d / 2 * 707 / 1000 - u(4));
   }
   static lv_point_precise_t crossH[2] = {{SCOPE_CX - SCOPE_R, SCOPE_CY}, {SCOPE_CX + SCOPE_R, SCOPE_CY}};
   static lv_point_precise_t crossV[2] = {{SCOPE_CX, SCOPE_CY - SCOPE_R}, {SCOPE_CX, SCOPE_CY + SCOPE_R}};

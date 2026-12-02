@@ -220,7 +220,7 @@ static void fillRings(const int16_t *const *rings, const uint16_t *ns, int nr, u
   }
   for (int r = 0; r < nr; ++r)                          // soft edge
     for (int i = 0, j = ns[r] - 1; i < ns[r]; j = i++)
-      line(mx(rings[r][u(2) * j]), my(rings[r][u(2) * j + u(1)]), mx(rings[r][u(2) * i]), my(rings[r][u(2) * i + u(1)]), col, alpha * 0.6f);
+      line(mx(rings[r][2 * j]), my(rings[r][2 * j + 1]), mx(rings[r][2 * i]), my(rings[r][2 * i + 1]), col, alpha * 0.6f);
 }
 
 // corner names that OpenStreetMap gives for this circuit (named pieces of highway=raceway)

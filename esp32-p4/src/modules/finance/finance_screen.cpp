@@ -144,13 +144,18 @@ static void buildCard(int i, int x, int y, int w, int h, bool tall) {
   const int vy = tall ? PAD + 62 : PAD + 38;
   k.value = makeLabel(c, "", fontP4(k.pricePx), 0xFFFFFF);
   lv_obj_set_pos(k.value, PAD - 4, vy);
-  k.delta = makeLabel(c, "", fontP4(26), UP);
+  const int deltaPx = tall ? 34 : 30;                      // change line: a bit bigger than the captions
+  k.delta = makeLabel(c, "", fontP4(deltaPx), UP);
   lv_obj_set_pos(k.delta, PAD, vy + k.pricePx * 23 / 20);
 
-  // chart: everything below the delta line, axis captions under it
-  const int py = vy + k.pricePx * 23 / 20 + 38;
-  k.pw = inner; k.ph = h - py - PAD - 26;
+  // chart: anchored to the bottom (axis captions under it), with breathing room under the
+  // delta line and a capped height so it does not climb up to the price.
+  const int top = vy + k.pricePx * 23 / 20 + deltaPx + 56;   // delta + gap (hi label sits in it)
+  k.pw = inner; k.ph = h - top - PAD - 26;
+  const int maxH = tall ? inner * 50 / 100 : inner * 40 / 100;
+  if (k.ph > maxH) k.ph = maxH;
   if (k.ph < 40) k.ph = 40;
+  const int py = h - PAD - 26 - k.ph;
   k.plot = plainBox(c);
   lv_obj_set_pos(k.plot, PAD, py); lv_obj_set_size(k.plot, k.pw, k.ph);
   const size_t need = (size_t)k.pw * k.ph * 2;

@@ -16,6 +16,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <esp_ldo_regulator.h>
+#include <esp_memory_utils.h>
 #include <esp_lcd_mipi_dsi.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -224,9 +225,18 @@ void displayDsiBegin() {
   lv_display_set_rotation(disp, PANEL_ROT);               // a partir daqui: SCR_W x SCR_H
   lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
   lv_display_set_dpi(disp, kBoard.dpi);                   // theme paddings (LV_DPX) at the real density
-  // Buffer parcial de 1/8 da tela em PSRAM; a área girada vai direto ao framebuffer.
-  const size_t bufBytes = SCR_W * (SCR_H / 8) * sizeof(uint16_t);
-  void *buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // Buffer parcial de 40 linhas na RAM interna (rasterizar na PSRAM é bem mais lento),
+  // só se sobrar folga para os handshakes TLS; senão, 1/8 da tela na PSRAM.
+  size_t bufBytes = SCR_W * 40 * sizeof(uint16_t);
+  void *buf = nullptr;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bufBytes + 160 * 1024)
+    buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!buf) {
+    bufBytes = SCR_W * (SCR_H / 8) * sizeof(uint16_t);
+    buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+  Log.printf("Tela: buffer de desenho %u KB na %s\n", (unsigned)(bufBytes / 1024),
+             buf && esp_ptr_internal(buf) ? "RAM interna" : "PSRAM");
   if (!buf) Log.println("ERRO: sem PSRAM para o buffer da tela");
   lv_display_set_buffers(disp, buf, NULL, bufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(disp, flush_cb);
