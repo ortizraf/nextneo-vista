@@ -211,7 +211,7 @@ static void drawAppGlyph(lv_obj_t *box, const char *app, const char *symbol) {
     lv_image_set_inner_align(jet, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_pivot(jet, K(14), K(14));
     lv_image_set_antialias(jet, true);
-    lv_image_set_scale(jet, 380 * ICON / 72);
+    lv_image_set_scale(jet, 380 * ICON / 72 * 28 / (int)radar_icon_jet.header.w);   // drawn for a 28 px icon
     lv_image_set_rotation(jet, 430);
     lv_obj_set_style_image_recolor(jet, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_image_recolor_opa(jet, LV_OPA_COVER, 0);

@@ -8,3 +8,8 @@ extern const ScreenLifecycle kSettingsScreen;
 extern const ScreenLifecycle kClockScreen;
 extern const ScreenLifecycle kWeatherScreen;
 extern const ScreenLifecycle kCalendarScreen;
+extern const ScreenLifecycle kFinanceScreen;
+extern const ScreenLifecycle kFlightRadarScreen;
+extern const ScreenLifecycle kAirportScreen;
+extern const ScreenLifecycle kPhotosScreen;
+extern const ScreenLifecycle kSkyScreen;

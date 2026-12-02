@@ -5,6 +5,7 @@
 
 // 720x1280 em 5": sqrt(720² + 1280²) / 5 ≈ 294 dpi -> dp(x) ≈ 1,8x.
 const BoardInfo kBoard = {
+  BoardId::P4_5IN,
   "ESP32-P4 5\"",
   1280, 720,     // paisagem
   294,

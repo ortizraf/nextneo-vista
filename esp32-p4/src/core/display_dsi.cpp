@@ -23,6 +23,7 @@
 #include "app_screens.h"
 #include "core/board.h"
 #include "core/display_dsi.h"
+#include "core/display_touch.h"
 #include "core/fonts_p4.h"
 #include "core/vendor/hx8394/esp_lcd_hx8394.h"
 #include "services/app_log.h"
@@ -42,6 +43,8 @@ static lv_area_t dirty[16];                               // áreas (no painel) 
 static int dirtyCount = 0;
 static bool dirtyAll = false;
 static uint8_t touchAddr = 0;
+volatile uint8_t gTouchCount = 0;
+volatile int16_t gTouch2X = 0, gTouch2Y = 0;
 
 static bool pwrWrite(uint8_t reg, uint8_t v) {
   Wire.beginTransmission(PWR_ADDR); Wire.write(reg); Wire.write(v);
@@ -164,7 +167,18 @@ static void touch_cb(lv_indev_t *, lv_indev_data_t *data) {
   uint8_t st;
   if (touchAddr && gtRead(0x814E, &st, 1) && (st & 0x80)) {
     pressed = false;
-    if ((st & 0x0F) > 0) {
+    const uint8_t n = st & 0x0F;
+    gTouchCount = n <= 5 ? n : 0;
+    if (n >= 2) {                                           // 2nd point: 8 bytes after the 1st (0x8158)
+      uint8_t q[4];
+      if (gtRead(0x8158, q, 4)) {
+        const int px = q[0] | q[1] << 8, py = q[2] | q[3] << 8;
+        // same transform LVGL applies to the 1st finger for the 270 degree rotation
+        gTouch2X = (int16_t)constrain(SCR_W - 1 - py, 0, SCR_W - 1);
+        gTouch2Y = (int16_t)constrain(px, 0, SCR_H - 1);
+      }
+    }
+    if (n > 0) {
       uint8_t p[4];
       if (gtRead(0x8150, p, 4)) {
         lastX = (int16_t)(p[0] | p[1] << 8); lastY = (int16_t)(p[2] | p[3] << 8);

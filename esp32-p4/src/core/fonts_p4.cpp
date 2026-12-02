@@ -25,7 +25,7 @@ void fontsP4Begin() {
 }
 
 const lv_font_t *fontP4(int px) {
-  static struct { int px; const lv_font_t *f; } made[16];
+  static struct { int px; const lv_font_t *f; } made[40];   // every size used by the screens
   for (auto &m : made) if (m.px == px) return m.f;
   for (auto &m : made) if (!m.px) { m.px = px; m.f = makeFont(px, px < 30 ? &lv_font_montserrat_24 : px < 42 ? &lv_font_montserrat_36 : &lv_font_montserrat_48); return m.f; }
   return FONT_L;
