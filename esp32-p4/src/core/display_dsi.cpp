@@ -122,6 +122,22 @@ static bool panelBegin() {
 
 // Copia as áreas do quadro que acabou de ir para a tela (front) para o outro buffer, que
 // passa a ser o de trás: assim ele fica igual à tela antes do próximo quadro.
+// ---- measurement: where the frame time goes (logged every 5 s)
+#include <esp_timer.h>
+static struct { uint32_t frames, chunks, full; uint64_t rotUs, vsyncUs, syncUs, renderUs, px; int64_t frameStart, lastLog; } perf;
+static void memDiag();
+static void perfLog() {
+  const int64_t now = esp_timer_get_time();
+  if (now - perf.lastLog < 5000000) return;
+  const float s = (now - perf.lastLog) / 1e6f, f = perf.frames ? perf.frames : 1;
+  Log.printf("[disp] %.1f fps | por quadro: render %lu us, rotacao %lu us, vsync %lu us, syncBack %lu us | %lu faixas, %lu kpx, %lu cheios\n",
+             perf.frames / s, (unsigned long)(perf.renderUs / f), (unsigned long)(perf.rotUs / f),
+             (unsigned long)(perf.vsyncUs / f), (unsigned long)(perf.syncUs / f),
+             (unsigned long)(perf.chunks / f), (unsigned long)(perf.px / f / 1000), (unsigned long)perf.full);
+  const int64_t keep = now; perf = {}; perf.lastLog = keep;
+  static int diagLeft = 4; if (diagLeft-- > 0) memDiag();   // repeat after boot: USB serial misses the boot lines
+}
+
 static void syncBack(const uint16_t *front, uint16_t *back) {
   if (dirtyAll) { memcpy(back, front, PANEL_W * PANEL_H * 2); return; }
   for (int i = 0; i < dirtyCount; ++i) {
@@ -136,19 +152,29 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
   if (!panel || !fbs[0]) { lv_display_flush_ready(disp); return; }
   lv_area_t a = *area;
   const int32_t w = lv_area_get_width(area), h = lv_area_get_height(area);
+  const int64_t t0 = esp_timer_get_time();
+  if (!perf.frameStart) perf.frameStart = t0;
   lv_display_rotate_area(disp, &a);                       // área no sistema do painel em pé
   uint16_t *back = fbs[backFb];
   const uint32_t srcStride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_RGB565);
   lv_draw_sw_rotate(px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride, PANEL_W * 2,
                     lv_display_get_rotation(disp), LV_COLOR_FORMAT_RGB565);
+  const int64_t t1 = esp_timer_get_time();
+  perf.rotUs += t1 - t0; perf.chunks++; perf.px += (uint32_t)(w * h);
   if (dirtyCount < (int)(sizeof dirty / sizeof dirty[0])) dirty[dirtyCount++] = a; else dirtyAll = true;
   if (lv_display_flush_is_last(disp)) {
     // buffer que é framebuffer: o driver só grava o cache e troca no próximo vsync
+    if (dirtyAll) perf.full++;
+    perf.renderUs += t1 - perf.frameStart;           // 1st flush -> last flush (includes rotation)
     xSemaphoreTake(fbSwapped, 0);
     esp_lcd_panel_draw_bitmap(panel, 0, 0, PANEL_W, PANEL_H, back);
     xSemaphoreTake(fbSwapped, pdMS_TO_TICKS(100));
+    const int64_t t2 = esp_timer_get_time();
     backFb ^= 1;
     syncBack(back, fbs[backFb]);
+    const int64_t t3 = esp_timer_get_time();
+    perf.vsyncUs += t2 - t1; perf.syncUs += t3 - t2; perf.frames++; perf.frameStart = 0;
+    perfLog();
     dirtyCount = 0; dirtyAll = false;
   }
   lv_display_flush_ready(disp);
@@ -210,6 +236,46 @@ void displaySetBrightness(uint8_t percent) {
   ledcWrite(PIN_BL, (1023u * percent) / 100u);
 }
 
+// Boot diagnostics: clocks, cache and raw memory bandwidth (investigating slow PSRAM).
+#include <sdkconfig.h>
+static float mbps(void *dst, const void *src, size_t n, int reps) {
+  const int64_t t = esp_timer_get_time();
+  for (int i = 0; i < reps; ++i) memcpy(dst, src, n);
+  const int64_t us = esp_timer_get_time() - t;
+  return us ? (float)n * reps / us : 0;
+}
+static void memDiag() {
+  Log.printf("[mem] CPU %lu MHz", (unsigned long)getCpuFrequencyMhz());
+#ifdef CONFIG_SPIRAM_SPEED
+  Log.printf(" | PSRAM %d MHz", CONFIG_SPIRAM_SPEED);
+#endif
+#ifdef CONFIG_CACHE_L2_CACHE_SIZE
+  Log.printf(" | L2 %d KB", CONFIG_CACHE_L2_CACHE_SIZE / 1024);
+#endif
+#ifdef CONFIG_CACHE_L2_CACHE_LINE_SIZE
+  Log.printf(" linha %d", CONFIG_CACHE_L2_CACHE_LINE_SIZE);
+#endif
+#ifdef CONFIG_SPIRAM_XIP_FROM_PSRAM
+  Log.printf(" | XIP PSRAM");
+#endif
+#ifdef CONFIG_COMPILER_OPTIMIZATION_PERF
+  Log.printf(" | -O2 IDF");
+#endif
+  Log.println();
+  const size_t n = 512 * 1024;
+  void *a = heap_caps_aligned_alloc(64, n, MALLOC_CAP_SPIRAM), *b = heap_caps_aligned_alloc(64, n, MALLOC_CAP_SPIRAM);
+  void *ia = heap_caps_malloc(32 * 1024, MALLOC_CAP_INTERNAL), *ib = heap_caps_malloc(32 * 1024, MALLOC_CAP_INTERNAL);
+  if (a && b && ia && ib) {
+    memset(a, 1, n); memset(b, 2, n);
+    Log.printf("[mem] memcpy MB/s: PSRAM->PSRAM %.0f | PSRAM->int %.0f | int->PSRAM %.0f | int->int %.0f",
+               mbps(b, a, n, 4), mbps(ia, a, 32 * 1024, 32), mbps(b, ia, 32 * 1024, 32), mbps(ib, ia, 32 * 1024, 64));
+    if (fbs[0] && fbs[1]) Log.printf(" | fb->fb %.0f (fb %s cache)", mbps(fbs[1], fbs[0], n, 4),
+                                     esp_ptr_external_ram(fbs[0]) ? "PSRAM" : "?");
+    Log.println();
+  }
+  heap_caps_free(a); heap_caps_free(b); heap_caps_free(ia); heap_caps_free(ib);
+}
+
 void displayDsiBegin() {
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   ledcAttach(PIN_BL, 5000, 10);
@@ -218,6 +284,7 @@ void displayDsiBegin() {
   const bool ok = panelBegin();
   Log.printf("Tela DSI HX8394: %s\n", ok ? "ok" : "FALHOU");
   touchBegin();
+  memDiag();
 
   lv_init();
   lv_tick_set_cb([]() -> uint32_t { return millis(); });
