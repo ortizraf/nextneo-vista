@@ -21,8 +21,7 @@
 #include "modules/weather/weather.h"
 #include "services/app_log.h"
 #include "core/fonts_p4.h"
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 
 
 using namespace garden;
@@ -383,10 +382,10 @@ static void renderInfo() {
   lv_bar_set_value(healthBar, h, LV_ANIM_ON);
   snprintf(b, sizeof b, T("\xC3\x81gua %d%%", "Water %d%%"), w); setLabelIfChanged(lblWater, b);
   snprintf(b, sizeof b, T("Sa\xC3\xBA" "de %d%%", "Health %d%%"), h); setLabelIfChanged(lblHealth, b);
-  lv_obj_set_style_bg_color(waterBar, lv_color_hex(hasPlant(st) && st.water > kSpecies[st.species].wetLimit ? 0x8A6A3A : 0x4FA8F0), LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(healthBar, lv_color_hex(h < 40 ? 0xF0A030 : 0x5ACB6A), LV_PART_INDICATOR);
+  setColorIfChanged(waterBar, LV_STYLE_BG_COLOR, lv_color_hex(hasPlant(st) && st.water > kSpecies[st.species].wetLimit ? 0x8A6A3A : 0x4FA8F0), LV_PART_INDICATOR);
+  setColorIfChanged(healthBar, LV_STYLE_BG_COLOR, lv_color_hex(h < 40 ? 0xF0A030 : 0x5ACB6A), LV_PART_INDICATOR);
   const bool replant = !hasPlant(st) || !st.alive || stage(st) == STAGE_SEEDS;
-  lv_label_set_text(waterIcon, replant ? LV_SYMBOL_PLUS : LV_SYMBOL_TINT);
+  setLabelIfChanged(waterIcon, replant ? LV_SYMBOL_PLUS : LV_SYMBOL_TINT);
 }
 
 // ---------------------------------------------------------------- sky and rain

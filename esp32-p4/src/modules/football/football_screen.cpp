@@ -22,8 +22,9 @@ static void footballRender();
 #include "services/psram_alloc.h"
 #include "services/app_log.h"
 #include "core/fonts_p4.h"
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"
+// Font sizes in panel px (the S3 sizes x2.25 were too big on the 5")
+static constexpr int SMALL_PX = 24, NAME_PX = 32, SCORE_PX = 60, SCORE_PRE_PX = 34, TITLE_PX = 36, TAB_PX = 30;                // U, u(): layout S3 -> 1280x720
 
 
 
@@ -118,7 +119,9 @@ static void plain(lv_obj_t *o) {
   lv_obj_set_style_pad_all(o, 0, 0); lv_obj_set_style_radius(o, 0, 0);
   lv_obj_set_scrollable(o, false); lv_obj_set_clickable(o, false);
 }
-static void show(lv_obj_t *o, bool on) { if (on) lv_obj_set_hidden(o, false); else lv_obj_set_hidden(o, true); }
+static void show(lv_obj_t *o, bool on) { if (lv_obj_is_hidden(o) == on) lv_obj_set_hidden(o, !on); }   // only on change
+static void setSrc(lv_obj_t *img, const lv_image_dsc_t *d) { if (lv_image_get_src(img) != d) lv_image_set_src(img, d); }
+static void setFont(lv_obj_t *o, const lv_font_t *f) { if (lv_obj_get_style_text_font(o, LV_PART_MAIN) != f) lv_obj_set_style_text_font(o, f, 0); }
 
 // crest = ESPN logo once downloaded; until then a disc in the team colours with the abbreviation
 static void makeCrest(lv_obj_t *parent, lv_obj_t **box, lv_obj_t **img, lv_obj_t **txt) {
@@ -129,7 +132,7 @@ static void makeCrest(lv_obj_t *parent, lv_obj_t **box, lv_obj_t **img, lv_obj_t
   lv_obj_set_style_radius(*txt, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(*txt, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(*txt, u(2), 0);
-  lv_obj_set_style_text_font(*txt, fontP4(u(14)), 0);
+  lv_obj_set_style_text_font(*txt, fontP4(SMALL_PX), 0);
   lv_obj_set_style_text_align(*txt, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_pad_top(*txt, CREST / 2 - u(9), 0);
   *img = lv_image_create(*box);
@@ -137,7 +140,7 @@ static void makeCrest(lv_obj_t *parent, lv_obj_t **box, lv_obj_t **img, lv_obj_t
 }
 static void setCrest(lv_obj_t *img, lv_obj_t *txt, const FTeam &t, uint32_t logoVersion) {
   const lv_image_dsc_t *d = crestFor(t.id, logoVersion);
-  if (d) { lv_image_set_src(img, d); show(img, true); show(txt, false); return; }
+  if (d) { setSrc(img, d); show(img, true); show(txt, false); return; }
   show(img, false); show(txt, true);
   char ab[6]; snprintf(ab, sizeof ab, "%.3s", t.abbr[0] ? t.abbr : "?");
   setLabelIfChanged(txt, ab);
@@ -164,9 +167,9 @@ static void buildCard(int i) {
   lv_image_set_scale(c.lgImg, 256 * u(22) / LEAGUE_LOGO);       // logo shown at ~u(22) px
   lv_obj_set_pos(c.lgImg, u(12), u(4));
   lv_obj_set_size(c.lgImg, LEAGUE_LOGO, LEAGUE_LOGO);
-  c.comp = makeLabel(c.card, "", fontP4(u(14)), 0x7DB0FF);
+  c.comp = makeLabel(c.card, "", fontP4(SMALL_PX), 0x7DB0FF);
   lv_obj_set_pos(c.comp, u(16), u(10));
-  c.phase = makeLabel(c.card, "", fontP4(u(14)), 0x9AA8C0);
+  c.phase = makeLabel(c.card, "", fontP4(SMALL_PX), 0x9AA8C0);
   lv_obj_set_width(c.phase, CARD_W - u(64)); lv_label_set_long_mode(c.phase, LV_LABEL_LONG_DOT);
   lv_obj_set_pos(c.phase, u(48), u(10));
   // row 2 (5", half-width card): crest with the name under it | score | crest with the name under it
@@ -175,7 +178,7 @@ static void buildCard(int i) {
     const int cx = s ? CARD_W - SIDE / 2 : SIDE / 2;         // side centre
     makeCrest(c.card, &c.crest[s], &c.crestImg[s], &c.crestTxt[s]);
     lv_obj_set_pos(c.crest[s], cx - CREST / 2, 52);
-    c.name[s] = makeLabel(c.card, "", fontP4(u(20)), 0xF2F6FF);
+    c.name[s] = makeLabel(c.card, "", fontP4(NAME_PX), 0xF2F6FF);
     lv_obj_set_width(c.name[s], SIDE + 40); lv_label_set_long_mode(c.name[s], LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(c.name[s], LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(c.name[s], s ? CARD_W - SIDE - 30 : -10, 146);
@@ -184,9 +187,10 @@ static void buildCard(int i) {
   lv_obj_set_size(box, 234, 99); lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 50);
   lv_obj_set_style_bg_color(box, lv_color_hex(0x0A0E16), 0); lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(box, u(12), 0);
-  c.score = makeLabel(box, "", fontP4(u(36)), 0xFFFFFF); lv_obj_center(c.score);
+  c.score = makeLabel(box, "", fontP4(SCORE_PX), 0xFFFFFF); lv_obj_center(c.score);
   // row 3: state pill (minute / interval / time / final)
-  c.pill = makeLabel(c.card, "", fontP4(u(14)), 0xAAB7CC);
+  c.pill = makeLabel(c.card, "", fontP4(SMALL_PX), 0xAAB7CC);
+  lv_obj_set_style_bg_opa(c.pill, LV_OPA_COVER, 0);           // colours set on change in fillCard
   lv_obj_set_style_radius(c.pill, u(8), 0);
   lv_obj_set_style_pad_hor(c.pill, u(10), 0); lv_obj_set_style_pad_ver(c.pill, u(1), 0);
   lv_obj_align(c.pill, LV_ALIGN_TOP_MID, 0, 200);
@@ -208,11 +212,11 @@ static void fillCard(CardUi &c, const FMatch &m, bool top, uint32_t logoVersion)
   const bool fav = isFavorite(m.home.abbr) || isFavorite(m.away.abbr);
   const bool hi = fav || top;
   const lv_image_dsc_t *lg = crestFor(leagueImgId(m.league), logoVersion);
-  if (lg) { lv_image_set_src(c.lgImg, lg); show(c.lgImg, true); show(c.comp, false); }
+  if (lg) { setSrc(c.lgImg, lg); show(c.lgImg, true); show(c.comp, false); }
   else { show(c.lgImg, false); show(c.comp, true); setLabelIfChanged(c.comp, kLeagueShort[m.league]); }
-  lv_obj_set_style_text_color(c.comp, lv_color_hex(hi ? 0xFFCE5A : 0x7DB0FF), 0);
+  setColorIfChanged(c.comp, LV_STYLE_TEXT_COLOR, lv_color_hex(hi ? 0xFFCE5A : 0x7DB0FF));
   setLabelIfChanged(c.phase, m.phase[0] ? m.phase : leagueName(m.league));   // phase, else the competition name
-  lv_obj_set_style_text_color(c.phase, lv_color_hex(hi ? 0xFFDB8A : 0x9AA8C0), 0);
+  setColorIfChanged(c.phase, LV_STYLE_TEXT_COLOR, lv_color_hex(hi ? 0xFFDB8A : 0x9AA8C0));
   const FTeam *t[2] = {&m.home, &m.away};
   for (int s = 0; s < 2; ++s) {
     setLabelIfChanged(c.name[s], t[s]->name);
@@ -222,7 +226,7 @@ static void fillCard(CardUi &c, const FMatch &m, bool top, uint32_t logoVersion)
   if (m.state == ST_PRE || m.home.score < 0) snprintf(b, sizeof b, "\xC3\x97");   // "×" before kick-off
   else snprintf(b, sizeof b, "%d-%d", m.home.score, m.away.score);
   setLabelIfChanged(c.score, b);
-  lv_obj_set_style_text_font(c.score, m.state == ST_PRE ? fontP4(u(20)) : fontP4(u(36)), 0);
+  setFont(c.score, m.state == ST_PRE ? fontP4(SCORE_PRE_PX) : fontP4(SCORE_PX));
   // goal: the score changed since this match was last shown -> green tint for 8 s
   const uint32_t sum = (uint32_t)(m.home.score + 1) * 100 + (uint32_t)(m.away.score + 1);
   bool flash = false, known = false;
@@ -231,17 +235,16 @@ static void fillCard(CardUi &c, const FMatch &m, bool top, uint32_t logoVersion)
     flashScore[k] = sum; flash = (int32_t)(flashUntil[k] - millis()) > 0; known = true; break;
   }
   if (!known) { flashId[nextFlash] = m.id; flashScore[nextFlash] = sum; flashUntil[nextFlash] = 0; nextFlash = (nextFlash + 1) % 16; }
-  lv_obj_set_style_bg_color(c.card, lv_color_hex(flash ? 0x163A22 : CARD), 0);
-  lv_obj_set_style_border_color(c.card, lv_color_hex(hi ? 0xFFC43C : CARD_EDGE), 0);
-  lv_obj_set_style_border_width(c.card, hi ? u(2) : u(1), 0);
+  setColorIfChanged(c.card, LV_STYLE_BG_COLOR, lv_color_hex(flash ? 0x163A22 : CARD));
+  setColorIfChanged(c.card, LV_STYLE_BORDER_COLOR, lv_color_hex(hi ? 0xFFC43C : CARD_EDGE));
+  if (lv_obj_get_style_border_width(c.card, LV_PART_MAIN) != (hi ? u(2) : u(1))) lv_obj_set_style_border_width(c.card, hi ? u(2) : u(1), 0);
   // state pill
   if (m.state == ST_IN) {
     const bool ht = !strcmp(m.clock, T("Intervalo", "Half-time"));
     snprintf(b, sizeof b, "%s%s", ht ? "" : T("\xE2\x80\xA2 AO VIVO  ", "\xE2\x80\xA2 LIVE  "), m.clock);
     setLabelIfChanged(c.pill, b);
-    lv_obj_set_style_bg_opa(c.pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(c.pill, lv_color_hex(ht ? 0x7A5A0A : 0xA0141E), 0);
-    lv_obj_set_style_text_color(c.pill, lv_color_hex(ht ? 0xFFECB4 : 0xFFFFFF), 0);
+    setColorIfChanged(c.pill, LV_STYLE_BG_COLOR, lv_color_hex(ht ? 0x7A5A0A : 0xA0141E));
+    setColorIfChanged(c.pill, LV_STYLE_TEXT_COLOR, lv_color_hex(ht ? 0xFFECB4 : 0xFFFFFF));
   } else {
     if (m.state == ST_POST) {                                // "Encerrado · Sáb 15/11"
       char when[24]; fmtWhen(m.start, when, sizeof when);
@@ -250,9 +253,8 @@ static void fillCard(CardUi &c, const FMatch &m, bool top, uint32_t logoVersion)
       snprintf(b, sizeof b, "%s \xC2\xB7 %s", m.clock, when);
     } else fmtWhen(m.start, b, sizeof b);
     setLabelIfChanged(c.pill, b);
-    lv_obj_set_style_bg_opa(c.pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(c.pill, lv_color_hex(0x1C2434), 0);
-    lv_obj_set_style_text_color(c.pill, lv_color_hex(m.state == ST_POST ? 0xAAB7CC : 0xDCE6F8), 0);
+    setColorIfChanged(c.pill, LV_STYLE_BG_COLOR, lv_color_hex(0x1C2434));
+    setColorIfChanged(c.pill, LV_STYLE_TEXT_COLOR, lv_color_hex(m.state == ST_POST ? 0xAAB7CC : 0xDCE6F8));
   }
 }
 
@@ -379,9 +381,9 @@ static void buildFootballScreen(lv_obj_t *scr) {
   lv_obj_set_style_radius(footballView, 0, 0);
   lv_obj_set_scrollable(footballView, false);
 
-  lv_obj_t *title = makeLabel(footballView, T("Futebol", "Football"), fontP4(u(20)), 0xFFFFFF);
+  lv_obj_t *title = makeLabel(footballView, T("Futebol", "Football"), fontP4(TITLE_PX), 0xFFFFFF);
   lv_obj_set_pos(title, u(56), u(10));
-  statusLbl = makeLabel(footballView, "", fontP4(u(14)), 0x8CA0BE);
+  statusLbl = makeLabel(footballView, "", fontP4(SMALL_PX), 0x8CA0BE);
   lv_obj_set_width(statusLbl, u(250)); lv_obj_set_style_text_align(statusLbl, LV_TEXT_ALIGN_RIGHT, 0);
   lv_obj_set_pos(statusLbl, SCR_W - u(14) - u(250), u(14));
 
@@ -408,7 +410,7 @@ static void buildFootballScreen(lv_obj_t *scr) {
     lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_set_style_pad_all(b, 0, 0);
     lv_obj_add_event_cb(b, tabEvent, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    tabTxt[i] = makeLabel(b, kTabTxt[i], fontP4(u(20)), 0xB4C3DC);
+    tabTxt[i] = makeLabel(b, kTabTxt[i], fontP4(TAB_PX), 0xB4C3DC);
     lv_obj_align(tabTxt[i], LV_ALIGN_CENTER, i == 0 ? u(7) : 0, 0);
     tabImg[i] = lv_image_create(b);
     lv_obj_center(tabImg[i]);
@@ -431,11 +433,27 @@ static void buildFootballScreen(lv_obj_t *scr) {
   lv_obj_set_style_pad_hor(list, u(12), 0); lv_obj_set_style_pad_top(list, 0, 0); lv_obj_set_style_pad_bottom(list, u(14), 0);
   lv_obj_set_style_pad_row(list, u(10), 0); lv_obj_set_style_pad_column(list, u(12), 0);
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  // tracks START: centred tracks overflow upwards when the cards do not fit (top rows unreachable)
+  lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
   lv_obj_set_scroll_dir(list, LV_DIR_VER);
+  // Swipe = one row of cards with a short animation. Following the finger redrew the whole
+  // list (crests, big text, software rotation) every frame and felt stuck.
+  lv_obj_set_scroll_dir(list, LV_DIR_NONE);
+  lv_obj_remove_flag(list, LV_OBJ_FLAG_GESTURE_BUBBLE);
+  lv_obj_add_event_cb(list, [](lv_event_t *) {
+    const lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if (d != LV_DIR_TOP && d != LV_DIR_BOTTOM) return;
+    const int step = CARD_H + u(10);                         // card + pad_row
+    const int y = lv_obj_get_scroll_y(list), maxY = y + lv_obj_get_scroll_bottom(list);
+    int target = (y + step / 2) / step * step + (d == LV_DIR_TOP ? step : -step);
+    if (target > maxY) target = maxY;
+    if (target < 0) target = 0;
+    if (target != y) lv_obj_scroll_to_y(list, target, LV_ANIM_ON);
+    lv_indev_wait_release(lv_indev_active());
+  }, LV_EVENT_GESTURE, nullptr);
   lv_obj_set_style_bg_color(list, lv_color_hex(0x1E4FD8), LV_PART_SCROLLBAR);
 
-  emptyLbl = makeLabel(list, T("Carregando jogos...", "Loading matches..."), fontP4(u(20)), 0x9AAECC);
+  emptyLbl = makeLabel(list, T("Carregando jogos...", "Loading matches..."), fontP4(NAME_PX), 0x9AAECC);
   lv_obj_set_width(emptyLbl, SCR_W - u(24)); lv_obj_set_style_text_align(emptyLbl, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_pad_ver(emptyLbl, u(6), 0);
   for (int i = 0; i < NCARDS; ++i) buildCard(i);
@@ -479,7 +497,7 @@ static void footballRender() {
     else snprintf(b, sizeof b, T("\xE2\x80\xA2 atualizado h\xC3\xA1 %lu min", "\xE2\x80\xA2 updated %lu min ago"), (unsigned long)(s / 60));
   }
   setLabelIfChanged(statusLbl, b);
-  lv_obj_set_style_text_color(statusLbl, lv_color_hex(ui->msg[0] ? 0xFFD477 : 0x8CA0BE), 0);
+  setTextColorIfChanged(statusLbl, ui->msg[0] ? 0xFFD477 : 0x8CA0BE);
   static uint32_t favSeen = 0;                              // favorites edited on the web page
   if (footballFavoritesVersion() != favSeen) { favSeen = footballFavoritesVersion(); shownVersion = UINT32_MAX; }
   if (ui->version == shownVersion && tab == shownTab && ui->logoVersion == shownLogoVersion) return;

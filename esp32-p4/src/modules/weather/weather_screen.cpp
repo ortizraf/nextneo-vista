@@ -7,8 +7,7 @@
 #include "core/fonts_p4.h"
 #include "modules/weather/weather.h"
 
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 static lv_obj_t *weatherView, *weatherTabs;
 static lv_obj_t *lblClock, *lblDate, *lblCity, *lblTemp, *lblCond, *lblStatus, *lblWifiDot;
 static lv_obj_t *lblRange, *lblHumidity, *lblWind, *weatherArt, *homeTab;
@@ -658,7 +657,7 @@ static void updateWeatherScreen() {
   if (version == renderedWeatherVersion && renderedWifiState == (int)up) return;
   renderedWeatherVersion = version;
   renderedWifiState = up;
-  lv_label_set_text(lblCity, city.c_str());
+  setLabelIfChanged(lblCity, city.c_str());
   if (have) {
     lv_label_set_text_fmt(lblTemp, "%.0f°C", temp);
     lv_label_set_text(lblCond, weatherText(code, !isDay));

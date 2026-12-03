@@ -17,8 +17,7 @@
 #include "core/fonts_p4.h"
 #include <math.h>
 
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 static const lv_font_t *calFont() { return fontP4(u(20)); }
 // translucent card on the right of the cat (art: cat at x 202..597)
 static const int CARD_W = u(274), CARD_H = u(292), CARD_X = SCR_W - u(12) - CARD_W, CARD_Y = u(14);

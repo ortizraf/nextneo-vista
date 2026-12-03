@@ -32,8 +32,7 @@ static long renderedMinute = -1;
 static lv_point_t pressAt;
 static lv_obj_t *satLbl;                                // satellites status, bottom right
 
-static constexpr float U = 2.25f;                       // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 static constexpr float PX = 3.9f * U;                     // px per degree: ~123 x 73 deg view
 static constexpr int HOR = 644;                         // horizon line (y)
 static const char *kDir[8] = {"N", "NE", "L", "SE", "S", "SO", "O", "NO"};

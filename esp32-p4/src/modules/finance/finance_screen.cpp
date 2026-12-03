@@ -295,8 +295,8 @@ static void renderCard(int i, const FinanceAsset &a, const char *cur, bool ok, f
   } else setLabelIfChanged(k.value, "");
   const uint32_t lineHex = dOk && d < 0 ? DOWN : UP;
   const lv_color_t trend = lv_color_hex(dOk ? lineHex : GREY);
-  lv_obj_set_style_text_color(k.header, trend, 0);
-  lv_obj_set_style_border_color(k.box, dOk ? trend : lv_color_hex(0x45484D), 0);
+  setColorIfChanged(k.header, LV_STYLE_TEXT_COLOR, trend);
+  setColorIfChanged(k.box, LV_STYLE_BORDER_COLOR, dOk ? trend : lv_color_hex(0x45484D));
   if (dOk) {
     if (ok && prev > 0) {
       char v[20]; formatPrice(fabsf(price - prev), v, sizeof v);
@@ -305,7 +305,7 @@ static void renderCard(int i, const FinanceAsset &a, const char *cur, bool ok, f
     setLabelIfChanged(k.delta, text);
     lv_obj_set_style_text_color(k.delta, lv_color_hex(lineHex), 0);
   } else setLabelIfChanged(k.delta, "");
-  lv_obj_set_style_line_color(k.line, lv_color_hex(lineHex), 0);
+  setColorIfChanged(k.line, LV_STYLE_LINE_COLOR, lv_color_hex(lineHex));
   if (n > 1) {
     float lo = hist[0], hi = lo, dlo = lo, dhi = lo;
     for (int j = 1; j < n; j++) { lo = fminf(lo, hist[j]); hi = fmaxf(hi, hist[j]); }
@@ -388,7 +388,7 @@ static void updateFinanceScreen() {
   else if (ageMin == 0) snprintf(status, sizeof status, T("Consulta à API: agora · segure um card para detalhes", "API checked: now · hold a card for details"));
   else snprintf(status, sizeof status, T("Consulta à API: há %lu min", "API checked: %lu min ago"), (unsigned long)ageMin);
   setLabelIfChanged(financeStatusLabel, status);
-  lv_obj_set_style_text_color(financeStatusLabel, lv_color_hex(refreshing ? 0x78D7FF : (successCount < count && anyOk ? 0xFFD477 : GREY)), 0);
+  setColorIfChanged(financeStatusLabel, LV_STYLE_TEXT_COLOR, lv_color_hex(refreshing ? 0x78D7FF : (successCount < count && anyOk ? 0xFFD477 : GREY)));
   if (lastFinanceAgeRender == 0 || millis() - lastFinanceAgeRender >= 30000UL) {
     lastFinanceAgeRender = millis();
     for (int i = 0; i < count; ++i) {

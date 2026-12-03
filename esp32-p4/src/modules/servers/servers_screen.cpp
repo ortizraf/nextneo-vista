@@ -15,8 +15,7 @@
 #include <time.h>
 #include "services/app_log.h"
 #include "core/fonts_p4.h"
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 
 
 using namespace servers;
@@ -336,7 +335,7 @@ static void renderDetail(const ServerData &d, const ServerCfg &c) {
     if (histChanged) fillSeries(mc[k].chart, mc[k].ser, hist[k], d.hCount);
     if (d.reachable) snprintf(b, sizeof b, "%.0f%%", cur[k]); else strcpy(b, "--");
     setLabelIfChanged(mc[k].value, b);
-    lv_obj_set_style_text_color(mc[k].value, lv_color_hex(d.reachable ? levelColor(cur[k]) : C_MUTED), 0);
+    setTextColorIfChanged(mc[k].value, d.reachable ? levelColor(cur[k]) : C_MUTED);
   }
   // network: auto scale (nice max) with the scale written on the Y axis
   float peak = 0;
@@ -358,8 +357,8 @@ static void renderDetail(const ServerData &d, const ServerCfg &c) {
   snprintf(agent, sizeof agent, "v%s · %s", d.agent[0] ? d.agent : "?", age);
   const char *vals[INFO_N] = {!d.reachable ? T("sem dados", "no data") : d.up ? "online" : "OFFLINE", temp, up, load, net, agent};
   for (int k = 0; k < INFO_N; ++k) setLabelIfChanged(dInfoVal[k], d.reachable || k == 0 ? vals[k] : "--");
-  lv_obj_set_style_text_color(dInfoVal[0], lv_color_hex(d.reachable && d.up ? C_GREEN : C_RED), 0);
-  lv_obj_set_style_text_color(dInfoVal[1], lv_color_hex(d.temp >= 0 ? tempColor(d.temp) : C_MUTED), 0);
+  setColorIfChanged(dInfoVal[0], LV_STYLE_TEXT_COLOR, lv_color_hex(d.reachable && d.up ? C_GREEN : C_RED));
+  setColorIfChanged(dInfoVal[1], LV_STYLE_TEXT_COLOR, lv_color_hex(d.temp >= 0 ? tempColor(d.temp) : C_MUTED));
 }
 
 static void serversOnEnter() {
@@ -396,7 +395,7 @@ static void serversRender() {
   if (!known) snprintf(b, sizeof b, T("conectando...", "connecting..."));
   else snprintf(b, sizeof b, "%d/%d online", online, SERVERS_MAX);
   setLabelIfChanged(statusLbl, b);
-  lv_obj_set_style_text_color(statusLbl, lv_color_hex(!known ? C_MUTED : online == SERVERS_MAX ? C_GREEN : C_RED), 0);
+  setColorIfChanged(statusLbl, LV_STYLE_TEXT_COLOR, lv_color_hex(!known ? C_MUTED : online == SERVERS_MAX ? C_GREEN : C_RED));
   if (detailIndex >= 0) renderDetail(d[detailIndex], c[detailIndex]);
   else for (int i = 0; i < SERVERS_MAX; ++i) renderCard(i, d[i], c[i]);
 }

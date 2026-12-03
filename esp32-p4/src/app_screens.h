@@ -17,4 +17,7 @@ lv_obj_t *makeLabel(lv_obj_t *parent, const char *txt, const lv_font_t *font, ui
 lv_obj_t *makeCard(lv_obj_t *parent, int w, int h);
 lv_obj_t *addBackButton(lv_obj_t *parent);     // the app's one back button (goes to the menu)
 void setLabelIfChanged(lv_obj_t *label, const char *text);
+void setTextColorIfChanged(lv_obj_t *obj, uint32_t hex);
+// Same for any colour property, e.g. setColorIfChanged(o, LV_STYLE_BG_COLOR, c, LV_PART_INDICATOR).
+void setColorIfChanged(lv_obj_t *obj, lv_style_prop_t prop, lv_color_t color, lv_style_selector_t selector = 0);
 void renderWifiIndicator(lv_obj_t *icon, bool up);

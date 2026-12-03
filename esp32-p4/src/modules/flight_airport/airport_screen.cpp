@@ -24,8 +24,7 @@ static void airportRender();
 #include <math.h>
 #include "core/fonts_p4.h"
 
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 #include <LittleFS.h>
 #include <time.h>
 #include <algorithm>
@@ -560,7 +559,7 @@ static void canvasEvent(lv_event_t *e) {
       lv_obj_set_pos(canvas, dx, MAP_Y + dy);
       for (int i = 0; i < MAX_AC; ++i) {                          // aircraft move with the map
         if (!lv_obj_is_hidden(planeImg[i])) lv_obj_set_pos(planeImg[i], dragBase[0][i].x + dx, dragBase[0][i].y + dy);
-        if (!lv_obj_is_hidden(marker[i])) lv_obj_set_pos(marker[i], dragBase[u(1)][i].x + dx, dragBase[u(1)][i].y + dy);
+        if (!lv_obj_is_hidden(marker[i])) lv_obj_set_pos(marker[i], dragBase[1][i].x + dx, dragBase[1][i].y + dy);
       }
     }
     return;
@@ -819,7 +818,7 @@ static void airportRender() {
   else if (stale) { snprintf(b, sizeof b, T("ANTIGO  h\xC3\xA1 %lus", "OLD  %lus ago"), (unsigned long)ageS); dot = C_ALERT; }
   else { snprintf(b, sizeof b, t.failed ? T("falha, h\xC3\xA1 %lus", "failed, %lus ago") : T("ao vivo  %lus", "live  %lus"), (unsigned long)ageS); dot = t.failed ? C_ALERT : 0x3FA56E; }
   setLabelIfChanged(statusLbl, b);
-  lv_obj_set_style_bg_color(statusDot, lv_color_hex(dot), 0);
+  setColorIfChanged(statusDot, LV_STYLE_BG_COLOR, lv_color_hex(dot));
   int ground = 0, low = 0;
   { const float elev = fieldElevM(code);
     for (int i = 0; i < t.count; ++i) { if (t.memoS[i]) continue; ground += t.ac[i].onGround; const float h = aglM(t.ac[i], t.geomFt[i], elev); low += !t.ac[i].onGround && h <= SHOW_MAX_AGL_M; } }

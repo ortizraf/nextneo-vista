@@ -23,8 +23,7 @@
 
 extern "C" const uint8_t clock_digits_ttf[];
 extern "C" const size_t clock_digits_ttf_len;
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 static const lv_font_t *clockFont() {                  // the S3 124 px Inter digits, x U
   static lv_font_t *f = nullptr;
   if (!f) f = lv_tiny_ttf_create_data_ex(clock_digits_ttf, clock_digits_ttf_len, u(124), LV_FONT_KERNING_NONE, 16);
@@ -297,7 +296,7 @@ static void updateScene(const struct tm &ti) {
   }
   show(sky, skyOn);
   if (skyOn) applySkyVeil(skyVeil); else show(skyVeil, false);
-  lv_obj_set_style_bg_color(card, lv_color_hex(minimal ? 0x111111 : night ? 0x0A0E1C : 0x0E1A2C), 0);
+  setColorIfChanged(card, LV_STYLE_BG_COLOR, lv_color_hex(minimal ? 0x111111 : night ? 0x0A0E1C : 0x0E1A2C));
   const bool clearNight = skyOn && night && wxCode <= 2;
   for (int i = 0; i < STARS; ++i) show(star[i], clearNight);
   const int lvl = skyOn ? rainLevel(wxCode) : 0;

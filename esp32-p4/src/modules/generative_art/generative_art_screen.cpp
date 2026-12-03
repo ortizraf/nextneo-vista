@@ -17,8 +17,7 @@
 #include "core/display_dsi.h"
 #include "core/fonts_p4.h"
 #include <esp_heap_caps.h>
-static constexpr float U = 2.25f;                     // S3 layout (480x320) -> 1280x720
-static inline int u(float v) { return (int)lroundf(v * U); }
+#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 // 5": the patterns run on a 640x360 surface (tuned for ~480x320) and every pixel is
 // shown as 2x2 on the 1280x720 screen (frameBuf, filled by upscale()).
 static constexpr int ART_W = SCR_W / 2, ART_H = SCR_H / 2;
