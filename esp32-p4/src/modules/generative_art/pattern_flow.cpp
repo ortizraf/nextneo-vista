@@ -32,7 +32,7 @@ class FlowPattern : public ArtPattern {
   void step(ArtContext &c, float dt, const ArtTouch &) override {
     if ((++frame_ & 1) == 0) c.s.fade(4);               // slow fade, every other frame: long streams
     const float W = (float)c.s.w, H = (float)c.s.h;
-    const float speed = 42.0f * dt;
+    const float speed = 84.0f * dt;                     // px/s at 1280x720 (42 at 640x360)
     for (int i = 0; i < n_; ++i) {
       Tracer &r = t_[i];
       const float a = angle(r.x, r.y, c.t);

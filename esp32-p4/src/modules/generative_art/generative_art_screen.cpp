@@ -19,18 +19,58 @@
 #include <esp_heap_caps.h>
 #include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 // 5": the patterns run on a 640x360 surface (tuned for ~480x320) and every pixel is
-// shown as 2x2 on the 1280x720 screen (frameBuf, filled by upscale()).
-static constexpr int ART_W = SCR_W / 2, ART_H = SCR_H / 2;
+// drawn at the native 1280x720, plus a bloom glow (frameBuf, filled by upscale()).
+static constexpr int ART_W = SCR_W, ART_H = SCR_H;      // native resolution (was 640x360 x2: pixelated)
 static uint16_t *frameBuf;
 static const uint16_t *engine_pixels();
+// P4 look: a soft bloom (the art blurred at 1/2 resolution, added back over the native art).
+static uint16_t *bloom, *bloomTmp;                       // (ART_W/2) x (ART_H/2), PSRAM
+static constexpr int BW = ART_W / 4, BH = ART_H / 4, BLUR_R = 2;   // 1/4 res: cheap and soft
+static inline uint16_t avg565(uint16_t a, uint16_t b) { return (uint16_t)((a & b) + (((a ^ b) & 0xF7DE) >> 1)); }
+static inline uint16_t add565(uint16_t a, uint16_t b) {
+  uint32_t r = (a >> 11) + (b >> 11), g = ((a >> 5) & 63) + ((b >> 5) & 63), l = (a & 31) + (b & 31);
+  return (uint16_t)(((r > 31 ? 31 : r) << 11) | ((g > 63 ? 63 : g) << 5) | (l > 31 ? 31 : l));
+}
+// Box blur of one line (stride `st` between pixels), result scaled by num/den.
+static void blurLine(const uint16_t *in, uint16_t *out, int n, int st, uint32_t num, uint32_t den) {
+  uint32_t r = 0, g = 0, b = 0;
+  auto acc = [&](int i, int sgn) {
+    if (i < 0 || i >= n) return;
+    const uint16_t c = in[i * st];
+    if (sgn > 0) { r += c >> 11; g += (c >> 5) & 63; b += c & 31; }
+    else { r -= c >> 11; g -= (c >> 5) & 63; b -= c & 31; }
+  };
+  for (int i = -BLUR_R; i < BLUR_R; ++i) acc(i, 1);
+  const uint32_t d = (2 * BLUR_R + 1) * den;
+  for (int i = 0; i < n; ++i) {
+    acc(i + BLUR_R, 1);
+    uint32_t R = r * num / d, G = g * num / d, B = b * num / d;
+    out[i * st] = (uint16_t)(((R > 31 ? 31 : R) << 11) | ((G > 63 ? 63 : G) << 5) | (B > 31 ? 31 : B));
+    acc(i - BLUR_R, -1);
+  }
+}
 static void upscale() {
   const uint16_t *src = engine_pixels();
   if (!src || !frameBuf) return;
-  for (int y = 0; y < ART_H; ++y) {
-    uint32_t *d = (uint32_t *)(frameBuf + 2 * y * SCR_W);
-    const uint16_t *r = src + y * ART_W;
-    for (int x = 0; x < ART_W; ++x) d[x] = (uint32_t)r[x] * 0x10001u;   // pixel twice
-    memcpy(frameBuf + (2 * y + 1) * SCR_W, d, SCR_W * 2);
+  if (!bloom) {
+    bloom = (uint16_t *)heap_caps_malloc(BW * BH * 2, MALLOC_CAP_SPIRAM);
+    bloomTmp = (uint16_t *)heap_caps_malloc(BW * BH * 2, MALLOC_CAP_SPIRAM);
+  }
+  if (bloom && bloomTmp) {
+    for (int y = 0; y < BH; ++y)                          // 2x2 down-sample
+      for (int x = 0; x < BW; ++x) {
+        const uint16_t *p = src + 4 * y * ART_W + 4 * x + ART_W + 1;   // 4 taps of the 4x4 block
+        bloomTmp[y * BW + x] = avg565(avg565(p[0], p[2]), avg565(p[2 * ART_W], p[2 * ART_W + 2]));
+      }
+    for (int y = 0; y < BH; ++y) blurLine(bloomTmp + y * BW, bloom + y * BW, BW, 1, 1, 1);
+    for (int x = 0; x < BW; ++x) blurLine(bloom + x, bloomTmp + x, BH, BW, 6, 10);   // glow strength 0.6
+  }
+  for (int y = 0; y < ART_H; ++y) {                     // art + bloom (half resolution, soft)
+    const uint16_t *sr = src + y * ART_W;
+    uint16_t *d = frameBuf + y * SCR_W;
+    const uint16_t *g = bloom && bloomTmp ? bloomTmp + (y >> 2) * BW : nullptr;
+    if (!g) { memcpy(d, sr, SCR_W * 2); continue; }
+    for (int x = 0; x < ART_W; ++x) d[x] = add565(sr[x], g[x >> 2]);
   }
 }
 
@@ -59,6 +99,8 @@ static bool settingsDirty = false;
 
 static bool paused = false, ambient = false;
 static uint32_t lastFrameMs = 0, autoElapsedMs = 0, pressStartMs = 0;
+static lv_point_t pressStart;
+static uint32_t framePeriod = 66;
 static uint32_t perfSteps = 0, perfStepUs = 0, perfLastMs = 0;
 
 static void show(lv_obj_t *o, bool on) {
@@ -210,13 +252,16 @@ static void artTouchEvent(lv_event_t *e) {
   if (indev) lv_indev_get_point(indev, &p); else p = {0, 0};
   if (code == LV_EVENT_PRESSED) {
     pressStartMs = lv_tick_get();
-    engine.setTouch(true, p.x / 2, p.y / 2);
+    pressStart = p;
+    engine.setTouch(true, p.x, p.y);
   } else if (code == LV_EVENT_PRESSING) {
-    engine.setTouch(true, p.x / 2, p.y / 2);
+    engine.setTouch(true, p.x, p.y);
   } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-    engine.setTouch(false, p.x / 2, p.y / 2);
+    engine.setTouch(false, p.x, p.y);
     // a short tap toggles the controls; a drag is pure interaction
-    if (code == LV_EVENT_RELEASED && lv_tick_elaps(pressStartMs) < 350) {
+    // (by distance, not only time: a heavy frame can delay the release event)
+    const int dx = p.x - pressStart.x, dy = p.y - pressStart.y;
+    if (code == LV_EVENT_RELEASED && dx * dx + dy * dy < u(18) * u(18) && lv_tick_elaps(pressStartMs) < 1200) {
       if (!lv_obj_is_hidden(panel)) closePanelEvent(nullptr);
       else showControls(lv_obj_is_hidden(bar));
     }
@@ -229,10 +274,17 @@ static void frameCb(lv_timer_t *) {
   const uint32_t now = lv_tick_get();
   const uint32_t dt = lastFrameMs ? now - lastFrameMs : ART_FRAME_MS;
   lastFrameMs = now;
-  if (paused) return;                                  // nothing invalidated -> LVGL stays idle
+  if (paused || !lv_obj_is_hidden(panel)) return;     // frozen while paused / editing: UI stays snappy
+  const uint32_t t0 = lv_tick_get();
   engine.update(dt);
   upscale();
   lv_obj_invalidate(frameImg);
+  // adaptive pace: art work + full-screen redraw must leave LVGL time for touch/buttons
+  const uint32_t work = lv_tick_elaps(t0);
+  uint32_t period = work * 2 + 45;
+  if (period < ART_FRAME_MS) period = ART_FRAME_MS;
+  if (period > 250) period = 250;
+  lv_timer_set_period(frameTimer, period); framePeriod = period;
   perfStepUs += engine.lastStepUs(); ++perfSteps;
   if (now - capLastMs >= 1000 || !capLastMs) {         // overlay text (e.g. Christmas countdown), 1x/s
     capLastMs = now;
@@ -241,8 +293,8 @@ static void frameCb(lv_timer_t *) {
     else show(capLbl, false);
   }
   if (now - perfLastMs >= 10000) {                     // fps itself is in the [perf] line (main.cpp)
-    LogV.printf("[art] %s: passo %lu us (media) | PSRAM livre %u | interna livre %u\n",
-                engine.patternName(engine.pattern()), (unsigned long)(perfSteps ? perfStepUs / perfSteps : 0),
+    LogV.printf("[art] periodo %lu ms | %s: passo %lu us (media) | PSRAM livre %u | interna livre %u\n",
+                (unsigned long)framePeriod, engine.patternName(engine.pattern()), (unsigned long)(perfSteps ? perfStepUs / perfSteps : 0),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     perfSteps = perfStepUs = 0; perfLastMs = now;
   }
@@ -307,8 +359,13 @@ static lv_obj_t *panelSlider(int min, int max, int value, lv_event_cb_t cb, lv_e
   lv_obj_t *s = lv_slider_create(panel);
   lv_slider_set_range(s, min, max);
   lv_slider_set_value(s, value, LV_ANIM_OFF);
-  lv_obj_set_width(s, lv_pct(u(92)));
-  lv_obj_set_style_margin_left(s, 10, 0);
+  lv_obj_set_width(s, lv_pct(100));
+  lv_obj_set_height(s, u(8));
+  lv_obj_set_style_margin_hor(s, u(12), 0);                  // room for the knob at both ends
+  lv_obj_set_style_margin_ver(s, u(8), 0);
+  lv_obj_set_style_pad_all(s, u(6), LV_PART_KNOB);           // round knob bigger than the track
+  lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+  lv_obj_set_style_radius(s, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
   lv_obj_set_style_bg_color(s, lv_color_hex(0x0B1E44), LV_PART_MAIN);
   lv_obj_set_style_bg_color(s, lv_color_hex(0x1E90FF), LV_PART_INDICATOR);
   lv_obj_set_style_bg_color(s, lv_color_hex(0x7DD3FC), LV_PART_KNOB);
@@ -337,7 +394,7 @@ static lv_obj_t *panelSwitch(const char *caption, bool on, lv_event_cb_t cb) {
 
 static void buildPanel() {
   panel = lv_obj_create(artView);
-  lv_obj_set_size(panel, u(360), u(292));
+  lv_obj_set_size(panel, u(380), SCR_H - u(40));
   lv_obj_center(panel);
   lv_obj_set_style_bg_color(panel, lv_color_hex(0x050E24), 0);
   lv_obj_set_style_bg_opa(panel, LV_OPA_90, 0);
@@ -346,8 +403,8 @@ static void buildPanel() {
   lv_obj_set_style_border_width(panel, u(1), 0);
   lv_obj_set_style_radius(panel, u(16), 0);
   lv_obj_set_style_shadow_width(panel, 0, 0);
-  lv_obj_set_style_pad_all(panel, 12, 0);
-  lv_obj_set_style_pad_row(panel, 4, 0);
+  lv_obj_set_style_pad_all(panel, u(12), 0);
+  lv_obj_set_style_pad_row(panel, u(6), 0);
   lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_scroll_dir(panel, LV_DIR_VER);
   lv_obj_set_style_bg_color(panel, lv_color_hex(0x1E4FD8), LV_PART_SCROLLBAR);
@@ -496,6 +553,7 @@ static void artOnExit() {
   lv_image_set_src(frameImg, NULL);                    // LVGL must not reference the buffer anymore
   engine.end();                                        // frees frame buffer + pattern state
   heap_caps_free(frameBuf); frameBuf = nullptr;
+  heap_caps_free(bloom); heap_caps_free(bloomTmp); bloom = bloomTmp = nullptr;
   if (ambient) displaySetBrightness(cfg.bright);   // other screens: normal brightness
 }
 const ScreenLifecycle kArtScreen = {

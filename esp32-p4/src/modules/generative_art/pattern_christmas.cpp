@@ -18,7 +18,7 @@
 #include <stdio.h>
 
 namespace {
-constexpr int NEEDLES = 2200, LIGHTS = 198, TINSEL = 360, ORNAMENTS = 14, MAX_FLAKES = 200;
+constexpr int NEEDLES = 11000, LIGHTS = 198, TINSEL = 360, ORNAMENTS = 14, MAX_FLAKES = 200;
 
 struct Needle { uint8_t t, a, rf; int8_t dx; uint8_t dy, g, keepBack, pad; };
 struct Flake { float x, y, vy, ph; uint8_t s; };
@@ -39,7 +39,7 @@ class ChristmasPattern : public ArtPattern {
   bool begin(ArtContext &c) override {
     end();
     W_ = c.s.w; H_ = c.s.h;
-    cx_ = W_ / 2; top_ = H_ * 0.18f; base_ = H_ * 0.82f; R_ = H_ * 0.30f;
+    cx_ = W_ / 2; top_ = H_ * 0.13f; base_ = H_ * 0.80f; R_ = H_ * 0.36f; k_ = H_ / 320.0f;
     bg_ = (uint16_t *)heap_caps_malloc((size_t)W_ * H_ * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     nd_ = (Needle *)heap_caps_malloc(sizeof(Needle) * NEEDLES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     fl_ = (Flake *)heap_caps_malloc(sizeof(Flake) * MAX_FLAKES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -50,10 +50,11 @@ class ChristmasPattern : public ArtPattern {
       n.t = (uint8_t)(255 * powf(c.rng.uni(), 0.8f));
       n.a = (uint8_t)(c.rng.next() & 255);
       n.rf = (uint8_t)(140 + c.rng.next() % 116);
-      n.dx = (int8_t)((int)(c.rng.next() % 7) - 3);
-      n.dy = (uint8_t)(1 + c.rng.next() % 4);
+      n.dx = (int8_t)((int)(c.rng.next() % 13) - 6);        // drooping strokes, sized for 1280x720
+      n.dy = (uint8_t)(3 + c.rng.next() % 6);
       n.g = (uint8_t)(90 + c.rng.next() % 70);
-      n.keepBack = (c.rng.next() % 10) < 4;               // only some of the back needles (cheaper, airier)
+      n.keepBack = (c.rng.next() % 10) < 4;
+      n.pad = (uint8_t)(c.rng.next() & 255);               // frosted tip when < 14               // only some of the back needles (cheaper, airier)
     }
     for (int i = 0; i < ORNAMENTS; ++i) {
       ornT_[i] = 0.25f + 0.7f * c.rng.uni();
@@ -113,14 +114,14 @@ class ChristmasPattern : public ArtPattern {
     for (int i = 0; i < nFlakes_; ++i) {
       Flake &f = fl_[i];
       f.y += f.vy * dt;
-      f.x += (art::fsin(c.t * 1.3f + f.ph) * 10.0f + wind_ * (0.6f + f.s * 0.2f)) * dt;
+      f.x += (art::fsin(c.t * 1.3f + f.ph) * 10.0f + wind_ * (0.6f + f.s * 0.2f)) * dt * k_;
       if (f.y > groundY((int)f.x) || f.x < -10 || f.x > W_ + 10) spawnFlake(c, f, false);
-      disc(c.s, (int)f.x, (int)f.y, f.s * 0.5f + 0.6f, rgb(f.s >= 3 ? 0xF4F8FF : 0xC8D4EC));
+      disc(c.s, (int)f.x, (int)f.y, (f.s * 0.5f + 0.6f) * k_ * 0.8f, rgb(f.s >= 3 ? 0xF4F8FF : 0xC8D4EC));
     }
   }
 
  private:
-  float groundY(int x) const { return H_ * 0.89f + 6 * art::fsin(x * 0.02f) + 4 * art::fsin(x * 0.051f); }
+  float groundY(int x) const { return H_ * 0.86f + 5 * art::fsin(x * 0.02f) + 3 * art::fsin(x * 0.051f); }
 
   void put(ArtSurface &s, int x, int y, uint16_t c) {
     if ((unsigned)x < (unsigned)W_ && (unsigned)y < (unsigned)H_) s.px[y * W_ + x] = c;
@@ -132,17 +133,18 @@ class ChristmasPattern : public ArtPattern {
         if (dx * dx + dy * dy <= r * r + 0.5f) put(s, x + dx, y + dy, c);
   }
   void halo(ArtSurface &s, int x, int y, uint32_t col, float k) {   // soft additive glow
-    const uint16_t c1 = shade(col, 0.22f * k), c2 = shade(col, 0.10f * k);
-    for (int dy = -3; dy <= 3; ++dy)
-      for (int dx = -3; dx <= 3; ++dx) {
-        const int d2 = dx * dx + dy * dy;
-        if (d2 <= 4) s.add(x + dx, y + dy, c1); else if (d2 <= 10) s.add(x + dx, y + dy, c2);
+    const int R = (int)(3.5f * k_);
+    for (int dy = -R; dy <= R; ++dy)
+      for (int dx = -R; dx <= R; ++dx) {
+        const float d = sqrtf((float)(dx * dx + dy * dy)) / R;
+        if (d < 1) s.add(x + dx, y + dy, shade(col, 0.24f * k * (1 - d) * (1 - d)));
       }
   }
 
   // projection of a point of the cone: height t (0 top .. 1 base), angle a256, radius factor
   void project(float t, int a256, float rf, float &x, float &y, float &z) const {
-    const float r = R_ * t * rf;
+    float tier = t * 6.0f; tier -= (int)tier;                 // 0 top .. 1 bottom of each tier
+    const float r = R_ * (0.08f + 0.92f * t) * rf * (0.78f + 0.22f * tier);
     x = cx_ + r * lcos(a256); y = top_ + (base_ - top_) * t; z = lsin(a256);
   }
 
@@ -154,8 +156,11 @@ class ChristmasPattern : public ArtPattern {
       if ((z >= 0) != (pass == 1)) continue;
       if (!pass && !n.keepBack) continue;
       float x, y, zz; project(n.t / 255.0f, a, n.rf / 255.0f, x, y, zz);
-      const float k = 0.42f + 0.58f * (z + 1) * 0.5f;
-      const uint16_t col = rgb(((uint32_t)(int)(16 * k) << 16) | ((uint32_t)(int)(n.g * k) << 8) | (uint32_t)(int)(38 * k));
+      const float side = 0.5f + 0.5f * lcos(a + 96);          // light from the upper left
+      const float k = 0.30f + 0.55f * (z + 1) * 0.5f + 0.25f * side * (z > 0);
+      const bool frost = n.pad < 14 && z > 0.2f;              // a few snowy tips in front
+      const uint16_t col = frost ? rgb(0xDDE8F4) :
+          rgb(((uint32_t)(int)(14 + 30 * k) << 16) | ((uint32_t)(int)(n.g * k) << 8) | (uint32_t)(int)(30 + 20 * k));
       const int x0 = (int)x, y0 = (int)y;
       const int steps = n.dy > abs(n.dx) ? n.dy : abs(n.dx);
       for (int s = 0; s <= steps; ++s) put(c.s, x0 + n.dx * s / (steps ? steps : 1), y0 + n.dy * s / (steps ? steps : 1), col);
@@ -172,14 +177,15 @@ class ChristmasPattern : public ArtPattern {
       if (front == (pass == 1) && have) {
         const uint16_t col = shade(0xFFC23C, 0.45f + 0.55f * (z + 1) * 0.5f);
         lineSolid(c.s, (int)px, (int)py, (int)x, (int)y, col);
-        lineSolid(c.s, (int)px, (int)py + 1, (int)x, (int)y + 1, shade(0xC88A1E, 0.45f + 0.55f * (z + 1) * 0.5f));
+        for (int o = 1; o < (int)(2 * k_); ++o)
+          lineSolid(c.s, (int)px, (int)py + o, (int)x, (int)y + o, shade(0xC88A1E, 0.45f + 0.55f * (z + 1) * 0.5f));
       }
       px = x; py = y; have = true;
     }
   }
   void lineSolid(ArtSurface &s, int x0, int y0, int x1, int y1, uint16_t col) {
     int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
-    for (int g = 0; g < 64; ++g) {
+    for (int g = 0; g < 256; ++g) {
       put(s, x0, y0, col);
       if (x0 == x1 && y0 == y1) break;
       const int e2 = 2 * err;
@@ -204,7 +210,7 @@ class ChristmasPattern : public ArtPattern {
         const float depth = 0.4f + 0.6f * (z + 1) * 0.5f;
         const float k2 = tw * depth;
         if (pass == 1) halo(c.s, (int)x, (int)y, col, k2);
-        disc(c.s, (int)x, (int)y, 1.2f + 1.9f * (z + 1) * 0.5f, shade(col, 0.35f + 0.65f * k2));
+        disc(c.s, (int)x, (int)y, (1.0f + 1.6f * (z + 1) * 0.5f) * k_, shade(col, 0.35f + 0.65f * k2));
       }
   }
 
@@ -216,20 +222,22 @@ class ChristmasPattern : public ArtPattern {
       if (z < 0.05f) continue;
       const uint32_t col = (i & 1) ? 0xE02828 : 0xFFC23C;
       const float k = 0.55f + 0.45f * z;
-      disc(c.s, (int)x, (int)y, 3.4f, shade(col, k));
-      put(c.s, (int)x - 1, (int)y - 1, rgb(0xFFFFFF));      // highlight
+      disc(c.s, (int)x, (int)y, 4.6f * k_, shade(col, k * 0.7f));
+      disc(c.s, (int)x - 1, (int)y - 1, 2.6f * k_, shade(col, k));
+      disc(c.s, (int)(x - 1.6f * k_), (int)(y - 1.6f * k_), 0.9f * k_, rgb(0xFFFFFF));   // highlight
     }
   }
 
   void drawStar(ArtContext &c) {
-    const float sx = cx_, sy = top_ - 8;
+    const float sx = cx_, sy = top_ - 9 * k_;
     const float pulse = 1.0f + 0.08f * art::fsin(c.t * 2.0f);
-    for (int dy = -16; dy <= 16; ++dy)                   // 5-point star by angle test + glow
-      for (int dx = -16; dx <= 16; ++dx) {
+    const int sr = (int)(18 * k_);
+    for (int dy = -sr; dy <= sr; ++dy)                   // 5-point star by angle test + glow
+      for (int dx = -sr; dx <= sr; ++dx) {
         const float r = sqrtf((float)(dx * dx + dy * dy));
         float a = atan2f((float)dy, (float)dx) + 1.5707963f;
         a = fmodf(a + 6.2831853f, 1.2566371f) - 0.6283185f;   // fold into one point
-        const float edge = (14 * pulse) * (0.42f + 0.58f * (1 - fabsf(a) / 0.6283185f));
+        const float edge = (14 * k_ * pulse) * (0.42f + 0.58f * (1 - fabsf(a) / 0.6283185f));
         if (r <= edge) put(c.s, (int)sx + dx, (int)sy + dy, rgb(r < edge * 0.45f ? 0xFFF3C0 : 0xFFD24A));
         else if (r <= edge + 3) c.s.add((int)sx + dx, (int)sy + dy, shade(0xFFC23C, 0.25f));
       }
@@ -239,36 +247,68 @@ class ChristmasPattern : public ArtPattern {
     f.x = c.rng.range(-10, W_ + 10);
     f.y = anywhere ? c.rng.range(0, H_ * 0.85f) : c.rng.range(-20, -2);
     f.s = (uint8_t)(1 + c.rng.next() % 4);
-    f.vy = 14 + f.s * 9 + c.rng.range(0, 8);
+    f.vy = (14 + f.s * 9 + c.rng.range(0, 8)) * k_;
     f.ph = c.rng.range(0, 6.28f);
   }
 
   void drawBackground() {
     ArtSurface s{bg_, W_, H_};
-    for (int y = 0; y < H_; ++y) {                        // navy sky gradient (Nextneo)
-      const float t = (float)y / H_;
-      const uint16_t col = rgb(((uint32_t)(int)(5 + 6 * t) << 16) | ((uint32_t)(int)(14 + 28 * t) << 8) | (uint32_t)(int)(36 + 71 * t));
+    art::Rng r; r.seed(1225);
+    for (int y = 0; y < H_; ++y) {                        // night sky: deep navy -> blue haze
+      const float t = (float)y / H_, e = t * t;
+      const uint16_t col = rgb(((uint32_t)(int)(4 + 20 * e) << 16) | ((uint32_t)(int)(10 + 44 * e) << 8) | (uint32_t)(int)(30 + 92 * e));
       for (int x = 0; x < W_; ++x) bg_[y * W_ + x] = col;
     }
-    // trunk
-    for (int y = (int)base_; y < (int)base_ + 18; ++y)
-      for (int x = cx_ - 9; x <= cx_ + 9; ++x) put(s, x, y, rgb(0x46281A));
-    // snowy ground with a soft edge
-    for (int x = 0; x < W_; ++x) {
-      const int gy = (int)groundY(x);
-      for (int y = gy; y < H_; ++y) bg_[y * W_ + x] = rgb(y == gy ? 0xFFFFFF : 0xE2ECFA);
+    for (int i = 0; i < 160; ++i) {                       // stars, brighter ones with a cross glint
+      const int x = r.next() % W_, y = (int)(r.uni() * r.uni() * H_ * 0.7f);
+      const float b = 0.3f + 0.7f * r.uni() * r.uni();
+      s.add(x, y, shade(0xDCE6FF, b));
+      if (b > 0.75f) { s.add(x - 1, y, shade(0xDCE6FF, b * 0.4f)); s.add(x + 1, y, shade(0xDCE6FF, b * 0.4f));
+                       s.add(x, y - 1, shade(0xDCE6FF, b * 0.4f)); s.add(x, y + 1, shade(0xDCE6FF, b * 0.4f)); }
     }
-    // presents: box + ribbons
-    struct P { int x, w, h; uint32_t c, rib; } ps[3] = {{cx_ - 54, 26, 20, 0xE02828, 0xFFC23C},
-                                                        {cx_ + 28, 30, 24, 0x1E9646, 0xFFC23C},
-                                                        {cx_ - 26, 20, 15, 0xFFC23C, 0xE02828}};
+    const int mx = (int)(W_ * 0.84f), my = (int)(H_ * 0.16f), mr = (int)(11 * k_);   // moon with halo
+    for (int dy = -mr * 5; dy <= mr * 5; ++dy)
+      for (int dx = -mr * 5; dx <= mr * 5; ++dx) {
+        const float d = sqrtf((float)(dx * dx + dy * dy));
+        if (d <= mr) put(s, mx + dx, my + dy, shade(0xF4F1E4, 0.88f + 0.12f * (dx + dy < 0)));
+        else s.add(mx + dx, my + dy, shade(0x6C86C0, 0.35f * expf(-(d - mr) / (mr * 1.2f))));
+      }
+    for (int x = 0; x < W_; ++x) {                        // snow: lit top edge, blue shade downwards
+      const int gy = (int)groundY(x);
+      for (int y = gy; y < H_; ++y) {
+        const float t = (float)(y - gy) / (H_ - gy + 1);
+        bg_[y * W_ + x] = y == gy ? rgb(0xFFFFFF) : shade(0xE8F0FC, 0.95f - 0.28f * t);
+      }
+    }
+    for (int i = 0; i < 90; ++i) {                        // glitter on the snow
+      const int x = r.next() % W_, y = (int)groundY(x) + 2 + r.next() % (H_ - (int)groundY(x) - 2 + 1);
+      put(s, x, y, rgb(0xFFFFFF));
+    }
+    const int tw = (int)(8 * k_), tTop = (int)base_ - (int)(6 * k_), tBot = (int)groundY(cx_) + (int)(2 * k_);
+    for (int y = tTop; y < tBot; ++y)                     // trunk down into the snow
+      for (int x = cx_ - tw; x <= cx_ + tw; ++x)
+        put(s, x, y, shade(0x5A3420, 0.55f + 0.45f * (x < cx_ ? 1.0f : 0.6f)));
+    for (int x = cx_ - tw * 3; x <= cx_ + tw * 3; ++x) {  // soft shadow of the tree on the snow
+      const int gy = (int)groundY(x);
+      const float f = 1.0f - fabsf((float)(x - cx_)) / (tw * 3);
+      for (int y = gy; y < gy + (int)(5 * k_); ++y) put(s, x, y, shade(0xC4D2EA, 0.9f + 0.1f * (1 - f)));
+    }
+    // presents: lit front face, shaded side, ribbon and bow
+    struct P { float dx, w, h; uint32_t c, rib; } ps[4] = {{-62, 30, 22, 0xD62E2E, 0xFFC23C}, {34, 34, 26, 0x1E8C46, 0xF2F2F2},
+                                                           {-30, 22, 16, 0xE8B032, 0xC81E1E}, {72, 20, 14, 0x2E5ED6, 0xFFC23C}};
     for (const P &p : ps) {
-      const int yb = (int)groundY(p.x + p.w / 2) + 2;
-      for (int y = yb - p.h; y < yb; ++y)
-        for (int x = p.x; x < p.x + p.w; ++x) {
-          const bool rib = abs(x - (p.x + p.w / 2)) <= 2 || abs(y - (yb - p.h / 2)) <= 2;
-          put(s, x, y, rgb(rib ? p.rib : p.c));
+      const int w = (int)(p.w * k_), h = (int)(p.h * k_), x0 = cx_ + (int)(p.dx * k_);
+      const int yb = (int)groundY(x0 + w / 2) + (int)(3 * k_), rw = (int)(2 * k_) + 1;
+      for (int y = yb - h; y < yb; ++y)
+        for (int x = x0; x < x0 + w; ++x) {
+          const bool rib = abs(x - (x0 + w / 2)) <= rw || abs(y - (yb - h / 2)) <= rw;
+          const float lit = x < x0 + w * 0.7f ? 1.0f : 0.72f;
+          put(s, x, y, shade(rib ? p.rib : p.c, lit * (y == yb - h ? 1.0f : 0.92f)));
         }
+      const int bx = x0 + w / 2, by = yb - h - (int)(2 * k_), br = (int)(4 * k_);
+      for (int dy = -br; dy <= br; ++dy)                  // bow: two loops
+        for (int dx = -br * 2; dx <= br * 2; ++dx)
+          if (powf(fabsf((float)dx) - br, 2) + dy * dy <= br * br) put(s, bx + dx, by + dy, shade(p.rib, 0.95f));
     }
   }
 
@@ -279,7 +319,7 @@ class ChristmasPattern : public ArtPattern {
   float ornT_[ORNAMENTS];
   uint8_t ornA_[ORNAMENTS];
   int W_ = 0, H_ = 0, cx_ = 0;
-  float top_ = 0, base_ = 0, R_ = 0, rot_ = 0, wind_ = 0;
+  float top_ = 0, base_ = 0, R_ = 0, rot_ = 0, wind_ = 0, k_ = 1;   // k_: size scale vs the S3
   int lastTouchX_ = -1;
 };
 }  // namespace

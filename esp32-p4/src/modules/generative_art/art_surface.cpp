@@ -68,21 +68,40 @@ void ArtSurface::fade(uint8_t shift) {
   }
 }
 
-void ArtSurface::dot(int x, int y, uint16_t c) {
-  add(x, y, c); add(x + 1, y, c); add(x, y + 1, c); add(x + 1, y + 1, c);
+// Colour scaled by k/256 (coverage of an anti-aliased pixel).
+static inline uint16_t scale565(uint16_t c, uint32_t k) {
+  const uint32_t r = ((c >> 11) * k) >> 8, g = (((c >> 5) & 63) * k) >> 8, b = ((c & 31) * k) >> 8;
+  return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
+// P4: soft 3x3 splat (full centre, half on the sides, quarter on the corners) instead of a
+// hard 2x2 square: reads as a small glowing point after the 2x upscale.
+void ArtSurface::dot(int x, int y, uint16_t c) {
+  const uint16_t h = scale565(c, 128), q = scale565(c, 64);
+  add(x, y, c);
+  add(x - 1, y, h); add(x + 1, y, h); add(x, y - 1, h); add(x, y + 1, h);
+  add(x - 1, y - 1, q); add(x + 1, y - 1, q); add(x - 1, y + 1, q); add(x + 1, y + 1, q);
+}
+
+// P4: additive Xiaolin Wu line (anti-aliased): each step lights the two pixels the ideal
+// line passes between, weighted by distance, instead of one hard Bresenham pixel.
 void ArtSurface::line(int x0, int y0, int x1, int y1, uint16_t c) {
-  // reject lines fully outside (cheap) so off-screen particles cost nothing
   if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 >= w && x1 >= w) || (y0 >= h && y1 >= h)) return;
-  int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-  int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-  int err = dx + dy;
-  for (int guard = 0; guard < 2048; ++guard) {          // guard: never spin on bad input
-    add(x0, y0, c);
-    if (x0 == x1 && y0 == y1) break;
-    const int e2 = 2 * err;
-    if (e2 >= dy) { err += dy; x0 += sx; }
-    if (e2 <= dx) { err += dx; y0 += sy; }
+  const int dx = x1 - x0, dy = y1 - y0;
+  const bool steep = abs(dy) > abs(dx);
+  const int n = steep ? abs(dy) : abs(dx);
+  if (n == 0) { add(x0, y0, c); return; }
+  if (n > 2048) return;                                 // bad input: never spin
+  // fixed point 16.16 along the minor axis
+  const int32_t step = (int32_t)(((int64_t)(steep ? dx : dy) << 16) / n);
+  int32_t m = (steep ? x0 : y0) << 16;
+  const int dir = (steep ? dy : dx) > 0 ? 1 : -1;
+  int major = steep ? y0 : x0;
+  for (int i = 0; i <= n; ++i, major += dir, m += step) {
+    const int lo = m >> 16;
+    const uint32_t f = (uint32_t)(m & 0xFFFF) >> 8;     // 0..255 towards lo + 1
+    const uint16_t a = scale565(c, 256 - f), b = scale565(c, f);
+    if (steep) { add(lo, major, a); if (f) add(lo + 1, major, b); }
+    else { add(major, lo, a); if (f) add(major, lo + 1, b); }
   }
 }

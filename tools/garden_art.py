@@ -483,10 +483,90 @@ def butterfly_img(open_):
 BACK_W, BACK_H = (640 if P4 else 480), 150   # backdrop strip: tree line + hedge (P4: 640 units = 1280 px)
 
 
+def _fbm(w, h, seed, octaves=6, base=3.0, aspect=1.0):
+    """Smooth fractal value noise in [0,1] (bicubic upsampled random grids)."""
+    rng = np.random.default_rng(seed)
+    out = np.zeros((h, w), np.float32); amp = tot = 1.0; tot = 0.0
+    for o in range(octaves):
+        gx, gy = max(2, int(base * aspect * 2 ** o)) + 1, max(2, int(base * 2 ** o)) + 1
+        g = (rng.random((gy, gx)) * 255).astype(np.uint8)
+        out += np.asarray(Image.fromarray(g).resize((w, h), Image.BICUBIC), np.float32) / 255 * amp
+        tot += amp; amp *= 0.55
+    out /= tot
+    return (out - out.min()) / (out.max() - out.min() + 1e-6)
+
+
+def backdrop_p4():
+    """P4: photographic garden behind the pot. Tree crowns are noise-eroded silhouettes
+    (leafy, irregular edges, different shapes) lit from the upper left with leaf-cluster
+    texture; three depths fade into the sky haze (aerial perspective) and are blurred like
+    a shallow depth of field; a clipped hedge with flower bokeh closes the bottom."""
+    W, H = BACK_W * K, BACK_H * K
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    rng = np.random.default_rng(21)
+    haze = np.array(hexrgb(0xC9DCE6))
+
+    def layer(seed, n, y0, y1, rx, ry, dark, lit, hz, trunk=True):
+        a = np.zeros((H, W), np.float32); shade = np.zeros((H, W), np.float32)
+        tex = _fbm(W, H, seed + 7, 6, 18, W / H)                  # leaf clusters
+        ero = _fbm(W, H, seed + 3, 6, 9, W / H)                   # ragged crown edge
+        for i in range(n):
+            cx = (i + rng.uniform(0.15, 0.85)) * W / n; cy = rng.uniform(y0, y1) * H
+            r1, r2 = rx * rng.uniform(0.8, 1.25) * K, ry * rng.uniform(0.8, 1.2) * K
+            d = np.hypot((xx - cx) / r1, (yy - cy) / r2)
+            lobes = 0.18 * np.sin(np.arctan2(yy - cy, xx - cx) * rng.integers(4, 8) + rng.uniform(0, 6))
+            m = np.clip((1.0 + lobes - d - (ero - 0.5) * 0.55) * 6, 0, 1)
+            if trunk:                                          # trunk under the crown
+                tw = 3.5 * K
+                tm = np.clip(tw - np.abs(xx - cx - (yy - cy) * 0.05), 0, 1) * (yy > cy) 
+                a = np.maximum(a, tm); shade = np.where(tm > a - 1e-3, np.minimum(shade, -0.6), shade)
+            # light: upper-left of each crown brighter, bottom in shadow
+            l = np.clip(0.55 - ((yy - cy) / r2) * 0.45 - ((xx - cx) / r1) * 0.25, 0, 1)
+            shade = shade * (1 - m) + l * m
+            a = np.maximum(a, m)
+        leaf = (tex - 0.5) * 1.4
+        lum = np.clip(shade * 0.75 + leaf * 0.45 + 0.1, 0, 1)
+        col = np.array(dark) + (np.array(lit) - np.array(dark)) * lum[..., None]
+        col = np.where(shade[..., None] < -0.1, np.array(hexrgb(0x3A2C20)), col)   # trunks
+        col = col * (1 - hz) + haze * hz
+        return col, a
+
+    far = layer(31, 9, 0.30, 0.40, 46, 40, hexrgb(0x3E6448), hexrgb(0x9CC08C), 0.45, trunk=False)
+    mid = layer(32, 7, 0.36, 0.48, 52, 46, hexrgb(0x2A4A2A), hexrgb(0x86B860), 0.22)
+    near = layer(33, 5, 0.40, 0.52, 62, 54, hexrgb(0x173A1A), hexrgb(0x7DB04A), 0.06)
+
+    def blur(img, r):
+        return box_blur(box_blur(img, r), r)
+    col = np.zeros((H, W, 3), np.float32); a = np.zeros((H, W), np.float32)
+    for (c, m), r in ((far, 5 * K), (mid, 3 * K), (near, 2 * K)):   # back to front, premultiplied
+        mb = blur(m, r); cb = np.dstack([blur(c[..., i] * m, r) for i in range(3)])
+        col = cb + col * (1 - mb[..., None]); a = mb + a * (1 - mb)
+    # hedge: clipped bushes with a noisy rounded top
+    top = (H - 34 * K) + (_fbm(W, 1, 41, 5, 12, W)[0] - 0.5) * 10 * K + 4 * K * np.sin(xx[0] / (22 * K))
+    hm = np.clip((yy - top[None, :]) / (1.5 * K), 0, 1)
+    htex = _fbm(W, H, 43, 6, 24, W / H)
+    hl = np.clip(0.75 - (yy - top[None, :]) / (34 * K) * 0.7 + (htex - 0.5) * 0.9, 0, 1)
+    hcol = np.array(hexrgb(0x1C3E1C)) + (np.array(hexrgb(0x6EA444)) - np.array(hexrgb(0x1C3E1C))) * hl[..., None]
+    hm = blur(hm, K); hcol = np.dstack([blur(hcol[..., i], K) for i in range(3)])
+    col = hcol * hm[..., None] + col * (1 - hm[..., None]); a = hm + a * (1 - hm)
+    for i in range(40):                                       # bokeh flowers in the hedge
+        bx, by = rng.uniform(0, W), rng.uniform(H - 26 * K, H - 4 * K); r = rng.uniform(2.5, 6) * K
+        c = np.array(hexrgb([0xF27AA0, 0xF6C45A, 0xB49AF0, 0xFFFFFF, 0xF05A5A][i % 5]))
+        m = np.clip((r - np.hypot(xx - bx, yy - by)) / (1.2 * K), 0, 1)[..., None] * 0.55
+        col = col * (1 - m) + c * m * a[..., None]
+    ground = np.clip((yy - (H - 10 * K)) / (4 * K), 0, 1)     # meet the lawn
+    col = col * (1 - ground[..., None]) + np.array(hexrgb(0x2E5A2C)) * ground[..., None]; a = a + ground * (1 - a)
+    rgb = np.where(a[..., None] > 1e-4, col / np.maximum(a[..., None], 1e-4), 0)
+    cv = Canvas.__new__(Canvas); cv.w, cv.h = BACK_W, BACK_H
+    cv.image = lambda: (np.clip(rgb, 0, 1), np.clip(a, 0, 1))
+    return cv
+
+
 def backdrop_img():
     """Out-of-focus garden behind the pot: two layers of leafy tree crowns (many lit leaf
     clumps, far layer hazy and blue-ish), thin trunks, a clipped hedge and flower bokeh,
     blurred like a photo with shallow depth of field."""
+    if P4: return backdrop_p4()
     w, h = BACK_W, BACK_H
     rng = np.random.default_rng(11)
 

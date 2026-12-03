@@ -67,7 +67,7 @@ class ParticlesPattern : public ArtPattern {
       if (q.vy > MAX_V) q.vy = MAX_V; else if (q.vy < -MAX_V) q.vy = -MAX_V;
       // keep a minimum drift so the swarm never freezes
       if (q.vx * q.vx + q.vy * q.vy < 16.0f) { q.vx += c.rng.range(-6, 6); q.vy += c.rng.range(-6, 6); }
-      q.x += q.vx * dt; q.y += q.vy * dt;
+      q.x += q.vx * dt * 2; q.y += q.vy * dt * 2;   // 1280x720: same on-screen speed as at 640x360
       if (q.x < 0) q.x += W; else if (q.x >= W) q.x -= W;    // wrap around
       if (q.y < 0) q.y += H; else if (q.y >= H) q.y -= H;
     }
