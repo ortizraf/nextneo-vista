@@ -86,9 +86,12 @@ static void formatPrice(float v, char *out, size_t size) {
   else snprintf(out, size, "%.4f", v);
 }
 
+static lv_point_t pressAt;                                 // where the card press started
 static void refreshQuoteEvent(lv_event_t *event) {
   const intptr_t index = (intptr_t)lv_event_get_user_data(event);
   if (index < 0 || index >= builtCount) return;
+  { lv_point_t p; lv_indev_get_point(lv_indev_active(), &p);               // a swipe, not a tap
+    if (LV_ABS(p.x - pressAt.x) > 24 || LV_ABS(p.y - pressAt.y) > 24) return; }
   financeSingleIndex = (int8_t)index;
   postScreenJob(FIN_JOB_ONE);
 }
@@ -126,8 +129,15 @@ static void buildCard(int i, int x, int y, int w, int h, bool tall) {
   lv_obj_set_style_shadow_width(c, 0, 0); lv_obj_set_style_pad_all(c, 0, 0);
   lv_obj_set_scrollable(c, false); lv_obj_set_clickable(c, true);
   lv_obj_add_event_cb(c, refreshQuoteEvent, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
-  lv_obj_add_event_cb(c, [](lv_event_t *e) { openDetail((int)(intptr_t)lv_event_get_user_data(e)); },
-                      LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
+  // Hold = detail, only if the finger stayed put (the row no longer scrolls, so LVGL would
+  // not cancel the long press of a slow swipe by itself).
+  lv_obj_add_event_cb(c, [](lv_event_t *) { lv_indev_get_point(lv_indev_active(), &pressAt); },
+                      LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(c, [](lv_event_t *e) {
+    lv_point_t p; lv_indev_get_point(lv_indev_active(), &p);
+    if (LV_ABS(p.x - pressAt.x) > 24 || LV_ABS(p.y - pressAt.y) > 24) return;
+    openDetail((int)(intptr_t)lv_event_get_user_data(e));
+  }, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
   const int inner = w - 2 * PAD;
   k.header = makeLabel(c, "", fontP4(28), GREY);
   lv_obj_set_pos(k.header, PAD, PAD); lv_obj_set_width(k.header, inner - 110);
@@ -190,6 +200,7 @@ static void buildCard(int i, int x, int y, int w, int h, bool tall) {
 //   carrossel: tall cards, 3 on screen, the rest by sliding sideways (like the S3).
 // Chosen on the web page (card Finance), only shown for this board.
 static bool carousel = false;
+static int cardStep = 0, maxFirstCard = 0, firstCard = 0;                // carousel snapping
 static void rebuildFinanceCards() {
   uint8_t count;
   xSemaphoreTake(finMtx, portMAX_DELAY);
@@ -206,6 +217,9 @@ static void rebuildFinanceCards() {
   if (slide) { rows = 1; cols = count; }
   else { rows = count > 4 ? 2 : 1; cols = rows == 1 ? (count ? count : 1) : (count + 1) / 2; }
   const int w = slide ? (gw - 2 * GAP) / 3 : (gw - (cols - 1) * GAP) / cols, h = (gh - (rows - 1) * GAP) / rows;
+  cardStep = slide ? w + GAP : 0;
+  maxFirstCard = slide ? count - 3 : 0;
+  firstCard = 0;
   for (int i = 0; i < count; ++i)
     buildCard(i, (i % cols) * (w + GAP), (i / cols) * (h + GAP), w, h, rows == 1);
   builtCount = count;
@@ -222,7 +236,20 @@ static void buildFinanceScreen(lv_obj_t *scr) {
   financeGrid = plainBox(financeView);
   lv_obj_set_pos(financeGrid, MARGIN, TOP); lv_obj_set_size(financeGrid, SCR_W - 2 * MARGIN, SCR_H - TOP - MARGIN);
   lv_obj_set_scroll_dir(financeGrid, LV_DIR_HOR);
-  lv_obj_set_scroll_snap_x(financeGrid, LV_SCROLL_SNAP_START);
+  // Own snapping (LVGL's START snap scrolled past the end and left only the last card on
+  // screen): when the scroll stops, align to the nearest card, never beyond the last page.
+  // Carousel by swipe: the cards do not follow the finger (redrawing the whole row every
+  // frame is what made it heavy); a swipe moves one card with a short animation.
+  lv_obj_set_scroll_dir(financeGrid, LV_DIR_NONE);
+  lv_obj_add_event_cb(financeGrid, [](lv_event_t *) {
+    if (cardStep <= 0) return;
+    const lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+    if (d == LV_DIR_LEFT && firstCard < maxFirstCard) firstCard++;
+    else if (d == LV_DIR_RIGHT && firstCard > 0) firstCard--;
+    else return;
+    lv_obj_scroll_to_x(financeGrid, firstCard * cardStep, LV_ANIM_ON);
+    lv_indev_wait_release(lv_indev_active());               // no tap/hold from the same touch
+  }, LV_EVENT_GESTURE, nullptr);
   lv_obj_set_scrollbar_mode(financeGrid, LV_SCROLLBAR_MODE_OFF);
   lv_obj_remove_flag(financeGrid, LV_OBJ_FLAG_GESTURE_BUBBLE);
   rebuildFinanceCards();
