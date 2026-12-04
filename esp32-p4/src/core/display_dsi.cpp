@@ -20,6 +20,8 @@
 #include <esp_lcd_mipi_dsi.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
+#include <driver/ppa.h>
+#include <atomic>
 #include <lvgl.h>
 #include "app_screens.h"
 #include "core/board.h"
@@ -124,22 +126,71 @@ static bool panelBegin() {
 // passa a ser o de trás: assim ele fica igual à tela antes do próximo quadro.
 // ---- measurement: where the frame time goes (logged every 5 s)
 #include <esp_timer.h>
-static struct { uint32_t frames, chunks, full; uint64_t rotUs, vsyncUs, syncUs, renderUs, px; int64_t frameStart, lastLog; } perf;
+static struct { uint32_t frames, chunks, full; uint64_t rotUs, vsyncUs, syncUs, renderUs, px, waitUs; int64_t frameStart, lastLog; } perf;
 static void memDiag();
 static void perfLog() {
   const int64_t now = esp_timer_get_time();
   if (now - perf.lastLog < 5000000) return;
   const float s = (now - perf.lastLog) / 1e6f, f = perf.frames ? perf.frames : 1;
-  Log.printf("[disp] %.1f fps | por quadro: render %lu us, rotacao %lu us, vsync %lu us, syncBack %lu us | %lu faixas, %lu kpx, %lu cheios\n",
+  Log.printf("[disp] %.1f fps | por quadro: render %lu us, rotacao %lu us, vsync %lu us, syncBack %lu us (espera %lu) | %lu faixas, %lu kpx, %lu cheios\n",
              perf.frames / s, (unsigned long)(perf.renderUs / f), (unsigned long)(perf.rotUs / f),
-             (unsigned long)(perf.vsyncUs / f), (unsigned long)(perf.syncUs / f),
+             (unsigned long)(perf.vsyncUs / f), (unsigned long)(perf.syncUs / f), (unsigned long)(perf.waitUs / f),
              (unsigned long)(perf.chunks / f), (unsigned long)(perf.px / f / 1000), (unsigned long)perf.full);
   const int64_t keep = now; perf = {}; perf.lastLog = keep;
   static int diagLeft = 4; if (diagLeft-- > 0) memDiag();   // repeat after boot: USB serial misses the boot lines
 }
 
-static void syncBack(const uint16_t *front, uint16_t *back) {
-  if (dirtyAll) { memcpy(back, front, PANEL_W * PANEL_H * 2); return; }
+// ---- syncBack on the PPA: rectangle copies front -> new back run in the background while
+// LVGL renders the next frame; the 1st flush of that frame waits for them (copyWait).
+// The PPA driver does the cache write-back/invalidate of both windows itself.
+static ppa_client_handle_t ppaCopy = nullptr;
+static SemaphoreHandle_t copyDone = nullptr;
+static std::atomic<int> copyPending{0};             // +1 per queued copy, +1 while queueing
+static bool IRAM_ATTR copyDoneCb(ppa_client_handle_t, ppa_event_data_t *, void *) {
+  BaseType_t woken = pdFALSE;
+  if (copyPending.fetch_sub(1) == 1) xSemaphoreGiveFromISR(copyDone, &woken);
+  return woken == pdTRUE;
+}
+static void copyBegin() {
+  ppa_client_config_t c = {};
+  c.oper_type = PPA_OPERATION_SRM;
+  c.max_pending_trans_num = 18;
+  c.data_burst_length = PPA_DATA_BURST_LENGTH_128;
+  if (ppa_register_client(&c, &ppaCopy) != ESP_OK) { ppaCopy = nullptr; Log.println("Tela: PPA indisponivel, syncBack na CPU"); return; }
+  ppa_event_callbacks_t cb = {};
+  cb.on_trans_done = copyDoneCb;
+  ppa_client_register_event_callbacks(ppaCopy, &cb);
+  copyDone = xSemaphoreCreateBinary();
+}
+static bool copyRect(const uint16_t *front, uint16_t *back, const lv_area_t &a) {
+  ppa_srm_oper_config_t op = {};
+  op.in.buffer = front; op.in.pic_w = PANEL_W; op.in.pic_h = PANEL_H;
+  op.in.block_w = lv_area_get_width(&a); op.in.block_h = lv_area_get_height(&a);
+  op.in.block_offset_x = a.x1; op.in.block_offset_y = a.y1;
+  op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+  op.out.buffer = back; op.out.buffer_size = PANEL_W * PANEL_H * 2;
+  op.out.pic_w = PANEL_W; op.out.pic_h = PANEL_H;
+  op.out.block_offset_x = a.x1; op.out.block_offset_y = a.y1;
+  op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+  op.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
+  op.scale_x = 1.0f; op.scale_y = 1.0f;
+  op.mode = PPA_TRANS_MODE_NON_BLOCKING;
+  copyPending.fetch_add(1);
+  if (ppa_do_scale_rotate_mirror(ppaCopy, &op) == ESP_OK) return true;
+  copyPending.fetch_sub(1);                                // never reaches 0 here: batch guard
+  return false;
+}
+static void copyWait() {
+  if (copyPending.load() > 0 && xSemaphoreTake(copyDone, pdMS_TO_TICKS(200)) != pdTRUE) {
+    Log.println("Tela: copia PPA atrasada");
+    copyPending.store(0);
+  }
+}
+static void syncBackCpu(const uint16_t *front, uint16_t *back) {
+  // many/large areas: one contiguous copy beats thousands of short row copies
+  uint32_t px = 0;
+  for (int i = 0; i < dirtyCount; ++i) px += lv_area_get_size(&dirty[i]);
+  if (dirtyAll || px > (uint32_t)PANEL_W * PANEL_H * 2 / 5) { memcpy(back, front, PANEL_W * PANEL_H * 2); return; }
   for (int i = 0; i < dirtyCount; ++i) {
     const lv_area_t &a = dirty[i];
     const int w = lv_area_get_width(&a);
@@ -148,17 +199,79 @@ static void syncBack(const uint16_t *front, uint16_t *back) {
   }
 }
 
+// 270-degree rotation of a rendered band into the portrait panel framebuffer (PSRAM).
+// dst[x][h-1-y] = src[y][x], as lv_draw_sw_rotate, but two pixels per 32-bit store. Each
+// band column becomes a run of `h` pixels in one panel row; with bands aligned to 32 px
+// (see alignInvalidated) those runs cover whole 64-byte cache lines, so the cache does not
+// have to read PSRAM lines it is about to overwrite.
+static void rotate270(const uint16_t *src, uint16_t *dst, int w, int h, int srcStridePx) {
+  if ((h & 1) || ((uintptr_t)dst & 3)) {               // odd/unaligned: plain version
+    for (int x = 0; x < w; ++x) {
+      uint16_t *d = dst + x * PANEL_W;
+      const uint16_t *sp = src + x;
+      for (int y = 0; y < h; ++y, sp += srcStridePx) d[h - 1 - y] = *sp;
+    }
+    return;
+  }
+  for (int x = 0; x < w; ++x) {
+    uint32_t *d = (uint32_t *)(dst + x * PANEL_W);
+    const uint16_t *sp = src + (h - 1) * srcStridePx + x;   // bottom row -> first dst pixel
+    for (int i = 0; i < h / 2; ++i, sp -= 2 * srcStridePx)
+      d[i] = (uint32_t)sp[0] | ((uint32_t)sp[-srcStridePx] << 16);
+  }
+}
+
+// Round invalidated areas to 32-row bands whose panel columns start on a cache line:
+// panel x = PANEL_W-1-y, so band edges sit where y % 32 == PANEL_W % 32.
+static void alignInvalidated(lv_event_t *e) {
+  lv_area_t *a = (lv_area_t *)lv_event_get_param(e);
+  if (!a || PANEL_ROT != LV_DISPLAY_ROTATION_270) return;
+  const int off = PANEL_W % 32, maxY = SCR_H - 1;
+  int y1 = a->y1 - ((a->y1 - off) % 32 + 32) % 32;
+  int y2 = a->y2 + (31 - ((a->y2 - off) % 32 + 32) % 32);
+  a->y1 = y1 < 0 ? 0 : y1;
+  a->y2 = y2 > maxY ? maxY : y2;
+}
+
+static void syncBack(const uint16_t *front, uint16_t *back) {
+  if (!ppaCopy) { syncBackCpu(front, back); return; }
+  xSemaphoreTake(copyDone, 0);
+  copyPending.fetch_add(1);                                // batch guard: no early "done"
+  struct Release { ~Release() { if (copyPending.fetch_sub(1) == 1) xSemaphoreGive(copyDone); } } release;
+  uint32_t px = 0;
+  for (int i = 0; i < dirtyCount; ++i) px += lv_area_get_size(&dirty[i]);
+  const lv_area_t full = {0, 0, PANEL_W - 1, PANEL_H - 1};
+  if (dirtyAll || px > (uint32_t)PANEL_W * PANEL_H * 2 / 5) {
+    if (!copyRect(front, back, full)) memcpy(back, front, PANEL_W * PANEL_H * 2);
+    return;
+  }
+  for (int i = 0; i < dirtyCount; ++i)
+    if (!copyRect(front, back, dirty[i])) {                 // queue full/error: CPU for this one
+      const lv_area_t &a = dirty[i];
+      for (int y = a.y1; y <= a.y2; ++y)
+        memcpy(back + y * PANEL_W + a.x1, front + y * PANEL_W + a.x1, lv_area_get_width(&a) * 2);
+    }
+}
+
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
   if (!panel || !fbs[0]) { lv_display_flush_ready(disp); return; }
   lv_area_t a = *area;
   const int32_t w = lv_area_get_width(area), h = lv_area_get_height(area);
+  if (!perf.frameStart) {                                  // 1st band of a frame: the back
+    const int64_t w0 = esp_timer_get_time();              // buffer must be fully synced
+    copyWait();
+    perf.waitUs += esp_timer_get_time() - w0;
+  }
   const int64_t t0 = esp_timer_get_time();
   if (!perf.frameStart) perf.frameStart = t0;
   lv_display_rotate_area(disp, &a);                       // área no sistema do painel em pé
   uint16_t *back = fbs[backFb];
   const uint32_t srcStride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_RGB565);
-  lv_draw_sw_rotate(px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride, PANEL_W * 2,
-                    lv_display_get_rotation(disp), LV_COLOR_FORMAT_RGB565);
+  if (lv_display_get_rotation(disp) == LV_DISPLAY_ROTATION_270)
+    rotate270((const uint16_t *)px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride / 2);
+  else
+    lv_draw_sw_rotate(px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride, PANEL_W * 2,
+                      lv_display_get_rotation(disp), LV_COLOR_FORMAT_RGB565);
   const int64_t t1 = esp_timer_get_time();
   perf.rotUs += t1 - t0; perf.chunks++; perf.px += (uint32_t)(w * h);
   if (dirtyCount < (int)(sizeof dirty / sizeof dirty[0])) dirty[dirtyCount++] = a; else dirtyAll = true;
@@ -166,8 +279,11 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     // buffer que é framebuffer: o driver só grava o cache e troca no próximo vsync
     if (dirtyAll) perf.full++;
     perf.renderUs += t1 - perf.frameStart;           // 1st flush -> last flush (includes rotation)
-    xSemaphoreTake(fbSwapped, 0);
+    // Swap request first, THEN wait for a vsync that surely comes after it: clearing the
+    // flag before the request let a vsync in between "confirm" a swap that had not
+    // happened yet, and the copy into the old front showed up as a sweep on screen.
     esp_lcd_panel_draw_bitmap(panel, 0, 0, PANEL_W, PANEL_H, back);
+    xSemaphoreTake(fbSwapped, 0);
     xSemaphoreTake(fbSwapped, pdMS_TO_TICKS(100));
     const int64_t t2 = esp_timer_get_time();
     backFb ^= 1;
@@ -284,6 +400,7 @@ void displayDsiBegin() {
   const bool ok = panelBegin();
   Log.printf("Tela DSI HX8394: %s\n", ok ? "ok" : "FALHOU");
   touchBegin();
+  copyBegin();
   memDiag();
 
   lv_init();
@@ -294,12 +411,17 @@ void displayDsiBegin() {
   lv_display_set_dpi(disp, kBoard.dpi);                   // theme paddings (LV_DPX) at the real density
   // Buffer parcial de 40 linhas na RAM interna (rasterizar na PSRAM é bem mais lento),
   // só se sobrar folga para os handshakes TLS; senão, 1/8 da tela na PSRAM.
-  size_t bufBytes = SCR_W * 40 * sizeof(uint16_t);
+  // band height: a multiple of 32 rows, so bands stay cache-line aligned (alignInvalidated)
+  size_t bufBytes = 0;
   void *buf = nullptr;
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bufBytes + 160 * 1024)
-    buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  for (int rows : {64, 32}) {
+    bufBytes = SCR_W * rows * sizeof(uint16_t);
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bufBytes + 160 * 1024)
+      buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (buf) break;
+  }
   if (!buf) {
-    bufBytes = SCR_W * (SCR_H / 8) * sizeof(uint16_t);
+    bufBytes = SCR_W * 96 * sizeof(uint16_t);
     buf = heap_caps_aligned_alloc(64, bufBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   }
   Log.printf("Tela: buffer de desenho %u KB na %s\n", (unsigned)(bufBytes / 1024),
@@ -307,6 +429,7 @@ void displayDsiBegin() {
   if (!buf) Log.println("ERRO: sem PSRAM para o buffer da tela");
   lv_display_set_buffers(disp, buf, NULL, bufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(disp, flush_cb);
+  lv_display_add_event_cb(disp, alignInvalidated, LV_EVENT_INVALIDATE_AREA, NULL);
   lv_indev_t *indev = lv_indev_create();
   lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(indev, touch_cb);
