@@ -381,7 +381,9 @@ static void buildMenuScreen(lv_obj_t *scr) {
   lv_obj_set_style_border_width(menuStrip, 0, 0); lv_obj_set_style_pad_all(menuStrip, 0, 0);
   lv_obj_set_style_radius(menuStrip, 0, 0);
   lv_obj_set_scroll_dir(menuStrip, LV_DIR_HOR);
-  lv_obj_set_scroll_snap_x(menuStrip, LV_SCROLL_SNAP_START);
+  // CENTER: the grids are centred in their pages; START snapped the grid's left edge and
+  // slid the icons ~50 px left on the first touch
+  lv_obj_set_scroll_snap_x(menuStrip, LV_SCROLL_SNAP_CENTER);
   lv_obj_add_flag(menuStrip, LV_OBJ_FLAG_SCROLL_ONE);
   lv_obj_set_scrollbar_mode(menuStrip, LV_SCROLLBAR_MODE_OFF);
   lv_obj_add_event_cb(menuStrip, stripScrolled, LV_EVENT_SCROLL_END, NULL);
