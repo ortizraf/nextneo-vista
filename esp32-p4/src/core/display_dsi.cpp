@@ -39,6 +39,7 @@
 #include "core/fonts_p4.h"
 #include "core/vendor/hx8394/esp_lcd_hx8394.h"
 #include "services/app_log.h"
+#include "audio_boot.h"
 
 static const int PIN_SDA = 7, PIN_SCL = 8, PIN_BL = 26, PIN_LCD_RST = 27;
 static const uint8_t PWR_ADDR = 0x45;
@@ -162,6 +163,8 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     backFb ^= 1;
     fbSyncCopy(back, fbs[backFb], dirty, dirtyCount, dirtyAll);
     perfFrame(t1 - frameStartUs, t2 - t1, perfNow() - t2, dirtyAll);
+    static bool chimed = false;                           // som de boot só depois do 1º quadro na tela
+    if (!chimed) { chimed = true; audioBootChime(); }
     dirtyCount = 0; dirtyAll = false; frameStarted = false;
   }
   lv_display_flush_ready(disp);
