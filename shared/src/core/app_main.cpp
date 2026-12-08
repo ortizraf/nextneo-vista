@@ -66,9 +66,18 @@ void appSetup() {
 #endif
   appLogBegin();   // keep the last minutes of log in PSRAM for http://IP/log
   Log.printf("NextNeo Vista boot (%s, %ux%u)\n", kBoard.name, kBoard.width, kBoard.height);
+#if CONFIG_IDF_TARGET_ESP32P4
+  {  // P4: why the last run ended (a panic/watchdog shows up here in the web log)
+    static const char *const kReason[] = {"?", "power-on", "ext", "software", "PANIC", "INT_WDT", "TASK_WDT",
+                                          "WDT", "deep-sleep", "brownout", "sdio", "usb", "jtag", "efuse", "pwr-glitch", "cpu-lockup"};
+    const int r = (int)esp_reset_reason();
+    Log.printf("Reset anterior: %s (%d)\n", r < (int)(sizeof kReason / sizeof *kReason) ? kReason[r] : "?", r);
+  }
+#endif
 
   mtx = xSemaphoreCreateMutex();
   cmdQ = xQueueCreate(8, sizeof(NetJob));
+  uiMtx = xSemaphoreCreateRecursiveMutex();
   loadConfig();
 
   boardDisplayBegin();          // tela, touch e LVGL desta placa (core/board.h)
@@ -78,11 +87,13 @@ void appSetup() {
 
   startWifi();
   netWorkerBegin();
+  webConfigBegin();             // web server on its own task: uploads never freeze the screen
 }
 
 void appLoop() {
-  webConfigLoop();
+  xSemaphoreTakeRecursive(uiMtx, portMAX_DELAY);
   const uint32_t idle = lv_timer_handler();      // ms until the next LVGL timer
+  xSemaphoreGiveRecursive(uiMtx);
   delay(idle > 5 ? 5 : idle ? idle : 1);
 }
 

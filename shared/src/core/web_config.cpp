@@ -264,7 +264,28 @@ void webConfigBeginMdns() {
   } else Log.println("mDNS: falha ao iniciar");
 }
 
-void webConfigLoop() {
-  if (WiFi.status() == WL_CONNECTED && !configServerStarted) startConfigServer();
-  if (configServerStarted) configServer.handleClient();
+// Web task (core 0, next to the network worker). Before, handleClient() ran in the LVGL
+// loop: a photo upload (receive + LittleFS writes) or a big page froze the screen for the
+// whole request. Handlers never call LVGL; what they change in UI-thread state goes
+// through UiLock (core/app_core.h).
+#if CONFIG_IDF_TARGET_ESP32P4
+static constexpr uint32_t WEB_STACK = 8192;
+#else
+static constexpr uint32_t WEB_STACK = 6144;   // S3: internal RAM is tight (TLS handshakes)
+#endif
+static void webTask(void *) {
+  uint32_t lastStackLog = 0;
+  for (;;) {
+    if (WiFi.status() == WL_CONNECTED && !configServerStarted) startConfigServer();
+    if (configServerStarted) configServer.handleClient();
+    if (millis() - lastStackLog > 600000UL) {           // stack headroom, every 10 min (verbose log)
+      lastStackLog = millis();
+      LogV.printf("[web] pilha livre %u bytes\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    }
+    vTaskDelay(pdMS_TO_TICKS(configServerStarted ? 2 : 200));
+  }
+}
+
+void webConfigBegin() {
+  xTaskCreatePinnedToCore(webTask, "web", WEB_STACK, nullptr, 1, nullptr, 0);
 }

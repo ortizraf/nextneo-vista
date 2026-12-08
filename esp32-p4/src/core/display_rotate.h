@@ -9,4 +9,7 @@ void rotate270Band(const uint16_t *src, uint16_t *dst, int w, int h, int srcStri
 
 // LV_EVENT_INVALIDATE_AREA: arredonda as áreas para faixas de 32 linhas alinhadas à linha
 // de cache (64 B) no painel; assim a rotação grava linhas de cache inteiras na PSRAM.
+// Gira 90° (tela de ponta-cabeça): dst[w-1-x][y] = src[y][x], mesmo custo da de 270°.
+void rotate90Band(const uint16_t *src, uint16_t *dst, int w, int h, int srcStridePx);
+
 void displayAlignInvalidated(lv_event_t *e);

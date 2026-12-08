@@ -37,8 +37,9 @@ void touchGt911Read(lv_indev_t *, lv_indev_data_t *data) {
       if (gtRead(0x8158, q, 4)) {
         const int px = q[0] | q[1] << 8, py = q[2] | q[3] << 8;
         // same transform LVGL applies to the 1st finger for the 270 degree rotation
-        gTouch2X = (int16_t)constrain(SCR_W - 1 - py, 0, SCR_W - 1);
-        gTouch2Y = (int16_t)constrain(px, 0, SCR_H - 1);
+        const bool flip = PANEL_ROT == LV_DISPLAY_ROTATION_90;
+        gTouch2X = (int16_t)constrain(flip ? py : SCR_W - 1 - py, 0, SCR_W - 1);
+        gTouch2Y = (int16_t)constrain(flip ? SCR_H - 1 - px : px, 0, SCR_H - 1);
       }
     }
     if (n > 0) {

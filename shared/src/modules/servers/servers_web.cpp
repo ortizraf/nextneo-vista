@@ -52,7 +52,7 @@ static void serversRoutes(WebServer &server) {
       if (!id[0]) notice += String(T(" Servidor ", " Server ")) + String(i + 1) + T(": link sem /system/ID (ID mantido).", ": link without /system/ID (ID kept).");
       serversSetServer(i, lbl.c_str(), url, id);
     }
-    if (activeScreenId() == SCREEN_SERVERS) postScreenJob(JOB_UPDATE);
+    if (activeScreenId() == SCREEN_SERVERS) { UiLock ui; postScreenJob(JOB_UPDATE); }
     else notice += T(" Abra a tela Servers para consultar.", " Open the Servers screen to check.");
     webSendSettings(server, notice);
   });

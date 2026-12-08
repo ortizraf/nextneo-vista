@@ -37,6 +37,19 @@ extern SemaphoreHandle_t mtx;          // guards sh only; each module has its ow
 extern Preferences prefs;
 extern QueueHandle_t cmdQ;
 
+// UI lock: the LVGL loop holds it while it runs LVGL (lv_timer_handler). The web server
+// runs on its own task, so a web handler that touches state owned by the UI thread
+// (postScreenJob, photo/football change marks) takes it for that short call:
+//   { UiLock ui; postScreenJob(JOB_UPDATE); }
+// Never take another lock (mtx, wxMtx, finMtx...) while holding it from a non-UI task.
+extern SemaphoreHandle_t uiMtx;
+struct UiLock {
+  UiLock() { xSemaphoreTakeRecursive(uiMtx, portMAX_DELAY); }
+  ~UiLock() { xSemaphoreGiveRecursive(uiMtx); }
+  UiLock(const UiLock &) = delete;
+  UiLock &operator=(const UiLock &) = delete;
+};
+
 // ---------------------------------------------------------------- screens
 // Every view of the app has an ID. Only the active screen may schedule API
 // calls, parse responses or touch its LVGL widgets.

@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #if CONFIG_IDF_TARGET_ESP32P4
 #include <miniz.h>
+#include "services/gzip_header.h"
 
 // P4 only: responses are requested gzip-compressed (JSON shrinks 5-10x: ADSB.lol, Open-Meteo,
 // ESPN...) and inflated with the deflate decoder in ROM. The S3 keeps "identity": it has no
@@ -13,32 +14,30 @@ static constexpr bool kGzip = true;
 static bool gunzipBody(PsramBuffer &body) {
   const uint8_t *g = body.data();
   const size_t n = body.length();
-  if (n < 18 || g[0] != 0x1f || g[1] != 0x8b || g[2] != 8) return false;
-  const uint8_t flg = g[3];
-  size_t pos = 10;
-  if (flg & 4) { if (pos + 2 > n) return false; pos += 2 + (g[pos] | (g[pos + 1] << 8)); }       // FEXTRA
-  if (flg & 8) { while (pos < n && g[pos]) pos++; pos++; }                                      // FNAME
-  if (flg & 16) { while (pos < n && g[pos]) pos++; pos++; }                                     // FCOMMENT
-  if (flg & 2) pos += 2;                                                                        // FHCRC
-  if (pos + 8 > n) return false;
-  const size_t outLen = g[n - 4] | (g[n - 3] << 8) | (g[n - 2] << 16) | ((size_t)g[n - 1] << 24);   // ISIZE
-  if (outLen == 0 || outLen > 8u * 1024 * 1024) return false;
-  uint8_t *src = (uint8_t *)psramMalloc(n);
-  uint8_t *out = (uint8_t *)psramMalloc(outLen);
+  GzipMember m;
+  if (!gzipParse(g, n, m, 8u * 1024 * 1024)) return false;
+  const size_t pos = m.deflatePos, outLen = m.isize;
+  uint8_t *out = (uint8_t *)psramMalloc(outLen + 1);
   tinfl_decompressor *d = (tinfl_decompressor *)psramMalloc(sizeof(tinfl_decompressor));   // ~11 KB: not on the stack
   bool ok = false;
-  if (src && out && d) {
-    memcpy(src, g, n);
+  if (out && d) {
+    // Inflate straight from the body in 8 KB input blocks, yielding between blocks: one
+    // burst of hundreds of KB of PSRAM traffic starves the DPI refresh (screen goes cyan).
     tinfl_init(d);
-    size_t inBytes = n - 8 - pos, outBytes = outLen;
-    const tinfl_status st = tinfl_decompress(d, src + pos, &inBytes, out, out, &outBytes,
-                                             TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    if (st == TINFL_STATUS_DONE && outBytes == outLen) {
-      body.clear();
-      ok = body.write(out, outLen) == outLen;
+    const uint8_t *in = g + pos;
+    size_t inLeft = m.deflateLen, done = 0;
+    tinfl_status st = TINFL_STATUS_NEEDS_MORE_INPUT;
+    while (st > TINFL_STATUS_DONE) {
+      size_t inBytes = inLeft < 8192 ? inLeft : 8192, outBytes = outLen - done;
+      st = tinfl_decompress(d, in, &inBytes, out, out + done, &outBytes,
+                            TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | (inLeft > inBytes ? TINFL_FLAG_HAS_MORE_INPUT : 0));
+      in += inBytes; inLeft -= inBytes; done += outBytes;
+      if (st == TINFL_STATUS_NEEDS_MORE_INPUT && !inLeft) break;
+      vTaskDelay(1);
     }
+    if (st == TINFL_STATUS_DONE && done == outLen) { body.adopt(out, outLen, outLen); out = nullptr; ok = true; }
   }
-  heap_caps_free(src); heap_caps_free(out); heap_caps_free(d);
+  heap_caps_free(out); heap_caps_free(d);
   return ok;
 }
 #else

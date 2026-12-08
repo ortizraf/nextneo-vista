@@ -123,7 +123,7 @@ static void financeRoutes(WebServer &server) {
     else if (!setFinanceAssets(input, count)) notice = T("Não foi possível salvar a lista.", "Could not save the list.");
     else {
       notice = String(T("Finance salvo com ", "Finance saved with ")) + String(count) + (count == 1 ? T(" ativo.", " asset.") : T(" ativos.", " assets."));
-      if (activeScreenId() == SCREEN_FINANCE) postScreenJob(JOB_UPDATE);
+      if (activeScreenId() == SCREEN_FINANCE) { UiLock ui; postScreenJob(JOB_UPDATE); }
       else notice += T(" Abra a tela Finance para consultar.", " Open the Finance screen to check.");
     }
     if (!invalid.isEmpty()) notice += T(" Ignorados (caracteres inválidos): ", " Ignored (invalid characters): ") + invalid + ".";

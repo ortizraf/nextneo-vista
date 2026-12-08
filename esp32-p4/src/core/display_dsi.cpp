@@ -29,12 +29,14 @@
 #include <esp_lcd_panel_ops.h>
 #include <lvgl.h>
 #include "app_screens.h"
+#include "core/app_core.h"
 #include "core/board.h"
 #include "core/display_dsi.h"
 #include "core/display_fb_sync.h"
 #include "core/display_panel.h"
 #include "core/display_perf.h"
 #include "core/display_rotate.h"
+#include "core/frame_swap_guard.h"
 #include "core/touch_gt911.h"
 #include "core/fonts_p4.h"
 #include "core/vendor/hx8394/esp_lcd_hx8394.h"
@@ -47,6 +49,16 @@ static const uint8_t PWR_ADDR = 0x45;
 static esp_lcd_panel_handle_t panel = nullptr;
 static uint16_t *fbs[2] = {nullptr, nullptr};             // framebuffers do painel (em pé)
 static int backFb = 1;                                    // onde o LVGL desenha agora
+// Sobrevive ao esp_restart(): o log da página fica na PSRAM e se perde no reinício, então
+// o motivo de um reinício de recuperação é guardado aqui e mostrado no boot seguinte.
+static RTC_NOINIT_ATTR uint32_t gFatalMagic;
+static RTC_NOINIT_ATTR char gFatalMsg[64];
+static constexpr uint32_t FATAL_MAGIC = 0x4E4E5646;   // "NNVF"
+static void rememberFatal(const char *msg) {
+  snprintf(gFatalMsg, sizeof gFatalMsg, "%s", msg);
+  gFatalMagic = FATAL_MAGIC;
+}
+
 static SemaphoreHandle_t fbSwapped = nullptr;             // dado no vsync após a troca
 static lv_area_t dirty[16];                               // áreas (no painel) do quadro atual
 static int dirtyCount = 0;
@@ -92,7 +104,8 @@ static bool panelBegin() {
   dpiCfg.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT;
   // 48 MHz = ~46 Hz (800 x 1318 per frame). The DPI DMA reads the framebuffer from PSRAM
   // all the time; at 58 MHz (~55 Hz) the panel flashed light blue when Wi-Fi, flash writes
-  // (photo upload) and full-screen redraws competed for PSRAM bandwidth.
+  // (photo upload) and full-screen redraws competed for PSRAM bandwidth. 42 MHz is NOT an
+  // option: the HX8394 then shows a blue band at the top of the screen (end of each panel line).
   dpiCfg.dpi_clock_freq_mhz = 48;
   dpiCfg.virtual_channel = 0;
   dpiCfg.in_color_format = LCD_COLOR_FMT_RGB565;
@@ -146,6 +159,8 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
   const uint32_t srcStride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_RGB565);
   if (lv_display_get_rotation(disp) == LV_DISPLAY_ROTATION_270)
     rotate270Band((const uint16_t *)px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride / 2);
+  else if (lv_display_get_rotation(disp) == LV_DISPLAY_ROTATION_90)
+    rotate90Band((const uint16_t *)px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride / 2);
   else
     lv_draw_sw_rotate(px, back + a.y1 * PANEL_W + a.x1, w, h, srcStride, PANEL_W * 2,
                       lv_display_get_rotation(disp), LV_COLOR_FORMAT_RGB565);
@@ -158,10 +173,22 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     // acontecido, e a cópia no buffer ainda na tela aparecia como uma varredura.
     esp_lcd_panel_draw_bitmap(panel, 0, 0, PANEL_W, PANEL_H, back);
     xSemaphoreTake(fbSwapped, 0);
-    xSemaphoreTake(fbSwapped, pdMS_TO_TICKS(100));
+    const bool vsyncSeen = xSemaphoreTake(fbSwapped, pdMS_TO_TICKS(100)) == pdTRUE;
+    static FrameSwapGuard swapGuard;
+    const FrameSwapGuard::Action act = swapGuard.onFrame(vsyncSeen);
+    if (!vsyncSeen && (swapGuard.consecutiveMisses() == 1 || swapGuard.consecutiveMisses() % 5 == 0))
+      Log.printf("Tela: vsync não veio (%u seguidas, %u no total)\n", swapGuard.consecutiveMisses(),
+                 (unsigned)swapGuard.totalMisses());
+    if (act == FrameSwapGuard::RESTART) {
+      Log.println("Tela: vídeo parado (~2 s sem vsync); reiniciando para recuperar o painel");
+      rememberFatal("tela: video parado (~2 s sem vsync)");
+      delay(200);                                         // deixa o log chegar à página/serial
+      esp_restart();
+    }
     const int64_t t2 = perfNow();
     backFb ^= 1;
-    fbSyncCopy(back, fbs[backFb], dirty, dirtyCount, dirtyAll);
+    // Depois de um vsync perdido, os dois buffers podem ter divergido: cópia do quadro inteiro.
+    fbSyncCopy(back, fbs[backFb], dirty, dirtyCount, dirtyAll || act == FrameSwapGuard::RESYNC_FULL);
     perfFrame(t1 - frameStartUs, t2 - t1, perfNow() - t2, dirtyAll);
     static bool chimed = false;                           // som de boot só depois do 1º quadro na tela
     if (!chimed) { chimed = true; audioBootChime(); }
@@ -175,7 +202,12 @@ void displaySetBrightness(uint8_t percent) {
   ledcWrite(PIN_BL, (1023u * percent) / 100u);
 }
 
+lv_display_rotation_t gPanelRot = LV_DISPLAY_ROTATION_270;
+
 void displayDsiBegin() {
+  if (gFatalMagic == FATAL_MAGIC) { gFatalMsg[sizeof gFatalMsg - 1] = 0; Log.printf("Antes do reinício: %s\n", gFatalMsg); }
+  gFatalMagic = 0;
+  gPanelRot = prefs.getUChar("panelRot", 0) == 1 ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270;
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   ledcAttach(PIN_BL, 5000, 10);
   ledcWrite(PIN_BL, 0);                                   // apagado até o 1º quadro

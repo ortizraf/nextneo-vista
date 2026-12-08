@@ -121,7 +121,7 @@ static void photosRoutes(WebServer &server) {
     const int slot = server.arg("slot").toInt();
     char p[24]; photoPath(slot, p, sizeof p);
     if (photoExists(slot)) LittleFS.remove(p);
-    photosChanged();
+    { UiLock ui; photosChanged(); }
     Log.printf("Fotos: foto %d apagada\n", slot + 1);
     server.send(200, "text/plain", "ok");
   });
@@ -131,7 +131,7 @@ static void photosRoutes(WebServer &server) {
     char p[24], tmp[28]; photoPath(slot, p, sizeof p); snprintf(tmp, sizeof tmp, "%s.tmp", p);
     if (!photoUpOk) { LittleFS.remove(tmp); server.send(500, "text/plain", T("sem espaço ou falha ao gravar", "no space or write failed")); return; }
     LittleFS.remove(p); LittleFS.rename(tmp, p);
-    photosChanged();
+    { UiLock ui; photosChanged(); }
     Log.printf("Fotos: foto %d recebida (%u KB, livre %u KB)\n", slot + 1, (unsigned)(photoUpBytes / 1024),
                (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) / 1024));
     server.send(200, "text/plain", "ok");

@@ -24,7 +24,7 @@ static void footballCard(String &html) {
 
 static void footballRoutes(WebServer &server) {
   server.on("/save-football", HTTP_POST, [&server]() { WEB_REQUIRE_LOGIN(server)
-    footballSetFavorites(server.arg("fav").c_str());
+    { UiLock ui; footballSetFavorites(server.arg("fav").c_str()); }   // the screens read the list
     webSendSettings(server, String(T("Futebol: favoritos ", "Football: favourites ")) +
                             (footballFavorites().length() ? footballFavorites() : String(T("(nenhum)", "(none)"))) + ".");
   });
