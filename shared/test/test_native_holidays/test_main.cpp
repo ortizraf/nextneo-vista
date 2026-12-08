@@ -84,7 +84,9 @@ static void test_calendar_cat_from_form() {
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_LARANJA, calendarCatFromArg("2"));
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_CINZA, calendarCatFromArg("3"));
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_RANDOM, calendarCatFromArg("4"));
-  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatFromArg("5"));      // out of range
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_PAIR_FRAJOLA_TRICOLOR, calendarCatFromArg("5"));
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_PAIR_LARANJA_CINZA, calendarCatFromArg("6"));
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatFromArg("7"));      // out of range
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatFromArg("-1"));
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatFromArg("2x"));
   TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatFromArg(""));
@@ -97,7 +99,42 @@ static void test_calendar_cat_names() {
   TEST_ASSERT_EQUAL_STRING("Laranja", calendarCatName(CAL_CAT_LARANJA));
   TEST_ASSERT_EQUAL_STRING("Cinza rajado", calendarCatName(CAL_CAT_CINZA));
   TEST_ASSERT_EQUAL_STRING("Aleat\xC3\xB3rio", calendarCatName(CAL_CAT_RANDOM));
+  TEST_ASSERT_EQUAL_STRING("Frajola + tricolor", calendarCatName(CAL_CAT_PAIR_FRAJOLA_TRICOLOR));
+  TEST_ASSERT_EQUAL_STRING("Laranja + cinza rajado", calendarCatName(CAL_CAT_PAIR_LARANJA_CINZA));
   TEST_ASSERT_EQUAL_STRING("Frajola", calendarCatName(99));
+}
+
+// Valores salvos antes dos pares continuam os mesmos (NVS): aleatório segue 4.
+static_assert(CAL_CAT_RANDOM == 4, "valor salvo em NVS");
+
+static void test_calendar_cat_menu_order() {
+  uint8_t m[CAL_CAT_MENU_MAX];
+  const uint8_t withPairs[] = {CAL_CAT_FRAJOLA, CAL_CAT_TRICOLOR, CAL_CAT_LARANJA, CAL_CAT_CINZA,
+                               CAL_CAT_PAIR_FRAJOLA_TRICOLOR, CAL_CAT_PAIR_LARANJA_CINZA, CAL_CAT_RANDOM};
+  TEST_ASSERT_EQUAL_UINT8(7, calendarCatMenu(true, m));          // P4: pares logo acima de Aleatório
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(withPairs, m, 7);
+  const uint8_t noPairs[] = {CAL_CAT_FRAJOLA, CAL_CAT_TRICOLOR, CAL_CAT_LARANJA, CAL_CAT_CINZA, CAL_CAT_RANDOM};
+  TEST_ASSERT_EQUAL_UINT8(5, calendarCatMenu(false, m));         // S3: como antes
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(noPairs, m, 5);
+}
+
+static void test_calendar_cat_pairs() {
+  TEST_ASSERT_TRUE(calendarCatIsPair(CAL_CAT_PAIR_FRAJOLA_TRICOLOR));
+  TEST_ASSERT_TRUE(calendarCatIsPair(CAL_CAT_PAIR_LARANJA_CINZA));
+  TEST_ASSERT_FALSE(calendarCatIsPair(CAL_CAT_RANDOM));
+  TEST_ASSERT_FALSE(calendarCatIsPair(CAL_CAT_CINZA));
+  for (uint8_t c = 0; c < CAL_CAT_ART_COUNT; ++c) TEST_ASSERT_EQUAL_INT(c, calendarCatSprite(c));
+  TEST_ASSERT_EQUAL_INT(4, calendarCatSprite(CAL_CAT_PAIR_FRAJOLA_TRICOLOR));   // depois dos 4 gatos
+  TEST_ASSERT_EQUAL_INT(5, calendarCatSprite(CAL_CAT_PAIR_LARANJA_CINZA));
+  TEST_ASSERT_EQUAL_INT(-1, calendarCatSprite(CAL_CAT_RANDOM));
+  TEST_ASSERT_EQUAL_INT(-1, calendarCatSprite(99));
+  // a escolha de um par é sempre aquele par
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_PAIR_LARANJA_CINZA, calendarCatResolve(CAL_CAT_PAIR_LARANJA_CINZA, 1, 777));
+  // placa sem a arte (S3): par salvo vira frajola; o resto não muda
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatForBoard(CAL_CAT_PAIR_FRAJOLA_TRICOLOR, false));
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_PAIR_FRAJOLA_TRICOLOR, calendarCatForBoard(CAL_CAT_PAIR_FRAJOLA_TRICOLOR, true));
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_RANDOM, calendarCatForBoard(CAL_CAT_RANDOM, false));
+  TEST_ASSERT_EQUAL_UINT8(CAL_CAT_FRAJOLA, calendarCatForBoard(200, true));
 }
 
 static void test_calendar_cat_resolve() {
@@ -124,5 +161,7 @@ int main(int, char **) {
   RUN_TEST(test_calendar_cat_from_form);
   RUN_TEST(test_calendar_cat_names);
   RUN_TEST(test_calendar_cat_resolve);
+  RUN_TEST(test_calendar_cat_menu_order);
+  RUN_TEST(test_calendar_cat_pairs);
   return UNITY_END();
 }

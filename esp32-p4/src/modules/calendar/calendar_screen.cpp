@@ -111,7 +111,8 @@ static bool loadArt() {
   void *mem = psramMalloc(sizeof(JPEGDEC));
   if (mem) {
     JPEGDEC *jpeg = new (mem) JPEGDEC();
-    if (cat < CALENDAR_SPRITES) drawSprite(jpeg, kCalendarSprites[cat]);
+    const int sprite = calendarCatSprite(cat);           // cat or pair of cats
+    if (sprite >= 0 && sprite < CALENDAR_SPRITES) drawSprite(jpeg, kCalendarSprites[sprite]);
     jpeg->~JPEGDEC(); heap_caps_free(mem);
   }
   shownCat = cat;

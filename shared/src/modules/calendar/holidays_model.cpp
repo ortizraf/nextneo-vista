@@ -39,8 +39,33 @@ bool holidayCacheStale(bool loaded, const HolidayList &l, uint32_t now) {
 #include "modules/calendar/calendar_cats.h"
 
 const char *calendarCatName(uint8_t cat) {
-  static const char *const kNames[CAL_CAT_COUNT] = {"Frajola", "Tricolor", "Laranja", "Cinza rajado", "Aleat\xC3\xB3rio"};
+  static const char *const kNames[CAL_CAT_COUNT] = {"Frajola", "Tricolor", "Laranja", "Cinza rajado", "Aleat\xC3\xB3rio",
+                                                    "Frajola + tricolor", "Laranja + cinza rajado"};
   return cat < CAL_CAT_COUNT ? kNames[cat] : kNames[CAL_CAT_FRAJOLA];
+}
+
+bool calendarCatIsPair(uint8_t cat) {
+  return cat == CAL_CAT_PAIR_FRAJOLA_TRICOLOR || cat == CAL_CAT_PAIR_LARANJA_CINZA;
+}
+
+uint8_t calendarCatMenu(bool withPairs, uint8_t *out) {
+  uint8_t n = 0;
+  for (uint8_t c = 0; c < CAL_CAT_ART_COUNT; ++c) out[n++] = c;
+  if (withPairs) { out[n++] = CAL_CAT_PAIR_FRAJOLA_TRICOLOR; out[n++] = CAL_CAT_PAIR_LARANJA_CINZA; }
+  out[n++] = CAL_CAT_RANDOM;                                  // always last
+  return n;
+}
+
+int calendarCatSprite(uint8_t cat) {
+  if (cat < CAL_CAT_ART_COUNT) return cat;
+  if (cat == CAL_CAT_PAIR_FRAJOLA_TRICOLOR) return CAL_CAT_ART_COUNT;
+  if (cat == CAL_CAT_PAIR_LARANJA_CINZA) return CAL_CAT_ART_COUNT + 1;
+  return -1;
+}
+
+uint8_t calendarCatForBoard(uint8_t cat, bool withPairs) {
+  if (cat >= CAL_CAT_COUNT || (!withPairs && calendarCatIsPair(cat))) return CAL_CAT_FRAJOLA;
+  return cat;
 }
 
 uint8_t calendarCatFromArg(const char *arg) {
@@ -52,7 +77,7 @@ uint8_t calendarCatFromArg(const char *arg) {
 }
 
 uint8_t calendarCatResolve(uint8_t setting, uint8_t previous, uint32_t rnd) {
-  if (setting < CAL_CAT_ART_COUNT) return setting;
+  if (setting < CAL_CAT_ART_COUNT || calendarCatIsPair(setting)) return setting;
   if (previous >= CAL_CAT_ART_COUNT) return (uint8_t)(rnd % CAL_CAT_ART_COUNT);
   // pick among the other three, so two openings in a row never show the same cat
   return (uint8_t)((previous + 1 + rnd % (CAL_CAT_ART_COUNT - 1)) % CAL_CAT_ART_COUNT);

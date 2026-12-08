@@ -44,6 +44,28 @@ static bool gunzipBody(PsramBuffer &body) {
 static constexpr bool kGzip = false;
 #endif
 
+// Destination of the body copy: forwards to the buffer, yields on the passes that received
+// nothing and ends the copy after a stall (HttpStallGuard, http_limits.h).
+class StallGuardStream : public Stream {
+ public:
+  StallGuardStream(PsramBuffer &dst, uint32_t stallMs) : dst_(dst), guard_(stallMs, millis()) {}
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t *buf, size_t size) override {
+    if (guard_.onWrite(size, millis())) { setWriteError(); return 0; }   // HTTPClient: HTTPC_ERROR_STREAM_WRITE
+    if (!size) { vTaskDelay(1); return 0; }
+    return dst_.write(buf, size);
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+  bool stalled() const { return guard_.stalled(); }
+
+ private:
+  PsramBuffer &dst_;
+  HttpStallGuard guard_;
+};
+
 bool tlsMemoryAvailable(const char *tag) {
   const size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   if (block >= TLS_MIN_INTERNAL_BLOCK) return true;
@@ -90,10 +112,14 @@ static int fetchOnce(WiFiClientSecure &client, const char *url, PsramBuffer &bod
   if (status == HTTP_CODE_OK || status == HTTP_CODE_NOT_FOUND) {
     const int size = http.getSize();
     if (size > 0) body.reserve((size_t)size);
-    http.setTimeout(httpStallTimeout(timeoutMs));    // body: the read spins, stay below the task watchdog
+    http.setTimeout(httpStallTimeout(timeoutMs));    // chunk-size lines are read with timedRead(): spins
     // (Tried: reading in 8 KB blocks instead of writeToStream's ~1.4 KB. A 421 KB map took
     // the same time: the limit is Wi-Fi + TLS decryption on the ESP32, not the copy.)
-    const int written = http.writeToStream(&body);
+    StallGuardStream sink(body, httpStallTimeout(timeoutMs));
+    const int written = http.writeToStream(&sink);
+    if (sink.stalled())
+      Log.printf("[http] sem dados por %lus, abortado (%u bytes): %.60s\n",
+                 (unsigned long)(httpStallTimeout(timeoutMs) / 1000), (unsigned)body.length(), url);
     if (written < 0 || body.overflowed()) {
       status = written < 0 ? written : HTTPC_ERROR_STREAM_WRITE;
     }

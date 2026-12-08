@@ -1,6 +1,7 @@
 // Network task (core 0): runs the jobs posted by the active screen (and the few
 // context-free commands of Settings / the web page). Every HTTP/TLS client lives on
 // this task; it never touches LVGL objects. Also keeps Wi-Fi and the clock alive.
+#include "services/http_limits.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -159,5 +160,5 @@ static void workerTask(void *) {
 }
 
 void netWorkerBegin() {
-  xTaskCreatePinnedToCore(workerTask, "worker", 12288, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(workerTask, "worker", 12288, NULL, NET_TASK_PRIORITY, NULL, 0);   // http_limits.h
 }

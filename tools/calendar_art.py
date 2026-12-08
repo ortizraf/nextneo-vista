@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Calendar art: one background (no cat) + 4 cat sprites drawn on top at runtime.
+"""Calendar art: one background (no cat) + 4 cat sprites drawn on top at runtime
+(+ 2 pair sprites, two cats together, on the P4 only).
 
 Inputs  (assets/calendar/):  background_source.jpg (944x1120), cats/<name>.png (RGBA cutouts)
 Outputs:
@@ -18,6 +19,12 @@ A = os.path.join(ROOT, "assets", "calendar")
 CATS = ["frajola", "tricolor", "laranja", "cinza"]          # CalendarCat order
 # Cat placement on the 944x1120 source: height, centre x, bottom y (sits on the stump).
 CAT_H, CAT_CX, CAT_BOTTOM = 450, 294, 812           # 294: ~10 px further left on 3.5"
+# Pairs (P4 only, after the 4 cats in CalendarCat sprite order): two smaller cats side by
+# side on the stump, left of the month card; the right one mirrored so they face each other
+# a little, drawn first (the left one overlaps it).
+PAIRS = [("frajola", "tricolor"), ("laranja", "cinza")]
+PAIR_H, PAIR_CX = 380, (168, 334)                    # source px: height of each cat, centres x
+PAIR_SIZES = {(1280, 720)}
 # Crop of the source for each screen size (left, top, right, bottom).
 CROPS = {(480, 320): (100, 320, 944, 883), (720, 1280): (157, 0, 787, 1120), (1280, 720): (0, 300, 944, 831)}
 
@@ -46,16 +53,35 @@ def finish(img, size):
     img = ImageEnhance.Color(img).enhance(1.06)
     return img.filter(ImageFilter.UnsharpMask(radius=1, percent=45, threshold=1))
 
-def sprite_for(cat, size):
+def sprite_for(cat, size, cat_h=CAT_H, cat_cx=CAT_CX, mirror=False):
     """Cat cutout scaled for this screen and its top-left position."""
     l, t, r, b = CROPS[size]
     k = size[0] / (r - l)
     c = Image.open(os.path.join(A, "cats", cat + ".png")).convert("RGBA")
-    h = round(CAT_H * k); w = round(c.size[0] * h / c.size[1])
+    if mirror: c = c.transpose(Image.FLIP_LEFT_RIGHT)
+    h = round(cat_h * k); w = round(c.size[0] * h / c.size[1])
     c = c.resize((w, h), Image.LANCZOS)
     c = blend_in(c, k)
-    x = round((CAT_CX - l) * k) - w // 2 - c.pad; y = round((CAT_BOTTOM - t) * k) - h - c.pad
+    x = round((cat_cx - l) * k) - w // 2 - c.pad; y = round((CAT_BOTTOM - t) * k) - h - c.pad
     return c, x, y
+
+def pair_sprite(left, right, size):
+    """Two cats in one sprite: the right one (mirrored) behind, the left one in front."""
+    back, bx, by = sprite_for(right, size, PAIR_H, PAIR_CX[1], mirror=True)
+    front, fx, fy = sprite_for(left, size, PAIR_H, PAIR_CX[0])
+    x0, y0 = min(bx, fx), min(by, fy)
+    x1, y1 = max(bx + back.size[0], fx + front.size[0]), max(by + back.size[1], fy + front.size[1])
+    out = Image.new("RGBA", (x1 - x0, y1 - y0), (8, 14, 34, 0))
+    out.alpha_composite(back, (bx - x0, by - y0))
+    out.alpha_composite(front, (fx - x0, fy - y0))
+    return out, x0, y0
+
+def sprites_for(size):
+    """(name, sprite, x, y) in firmware order: the 4 cats, then the pairs where supported."""
+    out = [(cat,) + sprite_for(cat, size) for cat in CATS]
+    if size in PAIR_SIZES:
+        out += [(f"{a}_{b}",) + pair_sprite(a, b, size) for a, b in PAIRS]
+    return out
 
 def blend_in(cat, k):
     """Make the cutout belong to the night painting: blue moonlight grade on the cat, a
@@ -113,12 +139,13 @@ def main():
     for size in CROPS:                                   # 5" (and 3.5") sets as plain files
         d = os.path.join(A, "out", f"{size[0]}x{size[1]}"); os.makedirs(d, exist_ok=True)
         finish(bg_src.crop(CROPS[size]), size).save(os.path.join(d, "background.jpg"), quality=88)
-        for cat in CATS:
-            s, x, y = sprite_for(cat, size)
+        for i, (cat, s, x, y) in enumerate(sprites_for(size)):
             s.save(os.path.join(d, f"{cat}.png"))
-            prev = finish(bg_src.crop(CROPS[size]), size).convert("RGBA"); prev.alpha_composite(s, (max(0, x), max(0, y)))
+            prev = finish(bg_src.crop(CROPS[size]), size).convert("RGBA")
+            vis = s.crop((max(0, -x), max(0, -y), s.size[0], s.size[1]))
+            prev.alpha_composite(vis, (max(0, x), max(0, y)))
             prev.convert("RGB").save(os.path.join(d, f"preview_{cat}.jpg"), quality=85)
-            with open(os.path.join(d, "placement.txt"), "a" if cat != CATS[0] else "w") as f:
+            with open(os.path.join(d, "placement.txt"), "a" if i else "w") as f:
                 f.write(f"{cat} x={x} y={y} w={s.size[0]} h={s.size[1]}\n")
     # firmware data: 3.5" (S3) and 5" landscape (P4), same format (calendar_art.h)
     for size, board, label in [((480, 320), "esp32-s3", '3.5"'), ((1280, 720), "esp32-p4", '5"')]:
@@ -129,8 +156,7 @@ def main():
                "#include <stdint.h>\n#include <stddef.h>\n#include \"modules/calendar/calendar_art.h\"\n\n",
                c_array("kBg", jpeg(bg))]
         entries = []
-        for cat in CATS:
-            s, x, y = sprite_for(cat, size)
+        for cat, s, x, y in sprites_for(size):
             rgb = Image.new("RGB", s.size, (40, 60, 110)); rgb.paste(s, mask=s.split()[3])
             out.append(c_array(f"kCat_{cat}", jpeg(rgb, 90)))
             out.append(c_array(f"kAlpha_{cat}", rle4(s.split()[3])))

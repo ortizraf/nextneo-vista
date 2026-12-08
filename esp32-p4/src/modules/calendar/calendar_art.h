@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define CALENDAR_SPRITES 4          // CalendarCat order: frajola, tricolor, laranja, cinza
+#define CALENDAR_SPRITES 6          // frajola, tricolor, laranja, cinza, then the pairs (calendarCatSprite())
 typedef struct {
   const uint8_t *jpg; size_t jpgSize;        // cat colours (neutral fill outside the cat)
   const uint8_t *alpha; size_t alphaSize;    // 4-bit alpha, RLE pairs (run, value)

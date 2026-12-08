@@ -12,7 +12,11 @@ extern SemaphoreHandle_t aptMtx;             // guards the data below (not the a
 enum FeatType : uint8_t { F_APRON, F_TERMINAL, F_TAXIWAY, F_RUNWAY, F_PARKING, F_HOLDING };
 struct Feature { uint8_t type; bool closed; uint16_t count; uint32_t first; float widthM; char ref[8]; };
 constexpr int MAX_FEATURES = 900, MAX_POINTS = 30000;
+#if CONFIG_IDF_TARGET_ESP32P4
+constexpr int BASE_PX = 768;                      // street basemap: ~44% fewer bytes than 1024 (the streets are faint anyway)
+#else
 constexpr int BASE_PX = 1024;
+#endif
 constexpr float BASE_RADIUS_KM = 2.5f;            // ~1 km of city around the airfield
 constexpr int MAX_AC = 24;
 struct AirportTraffic { Aircraft ac[MAX_AC]; uint8_t src[MAX_AC]; float geomFt[MAX_AC]; uint16_t memoS[MAX_AC]; uint8_t count; uint8_t sourcesOk; uint32_t okMs; uint32_t version; bool failed; char error[40]; };

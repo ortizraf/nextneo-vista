@@ -14,7 +14,7 @@ struct WebSection {
 };
 
 String webEscape(const String &value);                          // HTML-escape user text
-void webSendSettings(WebServer &server, const String &notice);  // answer a form: settings page + notice
+void webSendSettings(WebServer &server, const String &notice);  // answer a form: redirect to "/", which shows the notice (web_nav.h)
 
 // Every page / action needs a login session (services/web_auth). First line of a handler:
 #define WEB_REQUIRE_LOGIN(server) if (!webAuthCheck(server)) { webAuthDeny(server); return; }

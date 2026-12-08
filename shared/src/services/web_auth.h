@@ -11,6 +11,6 @@ static constexpr uint32_t WEB_SESSION_MS = 10UL * 60UL * 1000UL;
 
 void webAuthBegin(WebServer &server);       // load credentials, collect the Cookie header, /login + /logout routes
 bool webAuthCheck(WebServer &server);       // valid session? (refreshes its 10 min)
-void webAuthDeny(WebServer &server);        // GET -> /login?next=..., others -> 401
+void webAuthDeny(WebServer &server);        // GET -> /login?next=..., form -> /login, JavaScript call -> 401 (web_nav.h)
 bool webAuthSet(const char *user, const char *pass);   // validates + saves; logs every session out
 String webAuthUser();

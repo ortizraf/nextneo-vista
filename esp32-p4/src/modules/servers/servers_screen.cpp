@@ -15,7 +15,6 @@
 #include <time.h>
 #include "services/app_log.h"
 #include "core/fonts_p4.h"
-#include "core/scale_p4.h"                // U, u(): layout S3 -> 1280x720
 
 
 using namespace servers;
@@ -76,6 +75,11 @@ static float niceMax(float v) {
   return v;
 }
 
+// Native 1280x720 layout (same spacing as Finance): pixel values, fonts by real size.
+static constexpr int TOP = 92, MARGIN = 20, GAP = 18, PAD = 24;
+static constexpr int CARD_W = (SCR_W - 2 * MARGIN - GAP) / 2, CARD_H = SCR_H - TOP - MARGIN;
+static constexpr uint32_t C_AXIS = 0x5C6676;
+
 static lv_obj_t *plainBox(lv_obj_t *p) {
   lv_obj_t *o = lv_obj_create(p);
   lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(o, 0, 0);
@@ -87,7 +91,7 @@ static lv_obj_t *cardBox(lv_obj_t *p, int x, int y, int w, int h) {
   lv_obj_t *c = lv_obj_create(p);
   lv_obj_set_size(c, w, h); lv_obj_set_pos(c, x, y);
   lv_obj_set_style_bg_color(c, lv_color_hex(C_CARD), 0); lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(c, u(16), 0); lv_obj_set_style_border_width(c, u(1), 0);
+  lv_obj_set_style_radius(c, 20, 0); lv_obj_set_style_border_width(c, 2, 0);
   lv_obj_set_style_border_color(c, lv_color_hex(C_LINE), 0);
   lv_obj_set_style_pad_all(c, 0, 0); lv_obj_set_scrollable(c, false);
   return c;
@@ -102,9 +106,9 @@ static lv_obj_t *makeChart(lv_obj_t *p, int w, int h, int hDiv) {
   lv_obj_set_style_bg_opa(ch, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(ch, 0, 0);
   lv_obj_set_style_radius(ch, 0, 0); lv_obj_set_style_pad_all(ch, 0, 0);
   lv_obj_set_style_line_color(ch, lv_color_hex(0x232B36), LV_PART_MAIN);
-  lv_obj_set_style_line_dash_width(ch, u(2), LV_PART_MAIN); lv_obj_set_style_line_dash_gap(ch, u(3), LV_PART_MAIN);
+  lv_obj_set_style_line_dash_width(ch, 4, LV_PART_MAIN); lv_obj_set_style_line_dash_gap(ch, 6, LV_PART_MAIN);
   lv_obj_set_style_width(ch, 0, LV_PART_INDICATOR); lv_obj_set_style_height(ch, 0, LV_PART_INDICATOR);
-  lv_obj_set_style_line_width(ch, u(2), LV_PART_ITEMS);
+  lv_obj_set_style_line_width(ch, 3, LV_PART_ITEMS);
   lv_obj_set_clickable(ch, false);
   return ch;
 }
@@ -128,89 +132,96 @@ static void closeDetail(lv_event_t *) {
   renderedVersion = UINT32_MAX;
 }
 
-// ---- overview card (228 x 268)
+// ---- overview card (half the screen: 611 x 608)
 static void buildCard(int i, int x) {
   CardUi &cu = cards[i];
-  lv_obj_t *c = cu.card = cardBox(overview, x, 0, u(228), u(268));
-  lv_obj_set_style_radius(c, u(18), 0);
+  constexpr int IN = CARD_W - 2 * PAD;                  // inner width
+  lv_obj_t *c = cu.card = cardBox(overview, x, 0, CARD_W, CARD_H);
+  lv_obj_set_style_radius(c, 24, 0);
   lv_obj_set_clickable(c, true);
   lv_obj_set_style_bg_color(c, lv_color_hex(0x18202A), LV_STATE_PRESSED);
   lv_obj_add_event_cb(c, openDetail, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 
+  // header: status dot + name, role on the left; data age on the right
   cu.dot = lv_obj_create(c);
-  lv_obj_set_size(cu.dot, u(9), u(9)); lv_obj_set_pos(cu.dot, u(14), u(19));
+  lv_obj_set_size(cu.dot, 16, 16); lv_obj_set_pos(cu.dot, PAD, 34);
   lv_obj_set_style_radius(cu.dot, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_border_width(cu.dot, 0, 0);
   lv_obj_set_style_bg_color(cu.dot, lv_color_hex(0x6B7685), 0); lv_obj_set_clickable(cu.dot, false);
-  cu.name = makeLabel(c, gCfg[i].label, fontP4(u(20)), 0xFFFFFF);
-  lv_obj_set_pos(cu.name, u(30), u(10)); lv_obj_set_width(cu.name, u(186)); lv_label_set_long_mode(cu.name, LV_LABEL_LONG_DOT);
-  cu.role = makeLabel(c, DEF_ROLE[i], fontP4(u(14)), C_MUTED); lv_obj_set_pos(cu.role, u(30), u(36));
-  cu.state = makeLabel(c, "", fontP4(u(14)), C_MUTED);
-  lv_obj_set_width(cu.state, u(110)); lv_obj_set_pos(cu.state, u(104), u(36));
+  cu.name = makeLabel(c, gCfg[i].label, fontP4(34), 0xFFFFFF);
+  lv_obj_set_pos(cu.name, PAD + 28, 20); lv_obj_set_width(cu.name, IN - 28 - 170); lv_label_set_long_mode(cu.name, LV_LABEL_LONG_DOT);
+  cu.role = makeLabel(c, DEF_ROLE[i], fontP4(22), C_MUTED); lv_obj_set_pos(cu.role, PAD + 28, 66);
+  cu.state = makeLabel(c, "", fontP4(22), C_MUTED);
+  lv_obj_set_width(cu.state, 170); lv_obj_set_pos(cu.state, CARD_W - PAD - 170, 30);
   lv_obj_set_style_text_align(cu.state, LV_TEXT_ALIGN_RIGHT, 0);
 
+  // three gauges spread over the card
   static const char *caps[3] = {"CPU", "RAM", T("Disco", "Disk")};
+  constexpr int ARC = 150, ARC_Y = 116, COL = IN / 3;
   for (int k = 0; k < 3; ++k) {
+    const int ax = PAD + k * COL + (COL - ARC) / 2;
     lv_obj_t *a = cu.arc[k] = lv_arc_create(c);
-    lv_obj_set_size(a, u(64), u(64)); lv_obj_set_pos(a, u(12) + k * u(70), u(62));
+    lv_obj_set_size(a, ARC, ARC); lv_obj_set_pos(a, ax, ARC_Y);
     lv_arc_set_rotation(a, 135); lv_arc_set_bg_angles(a, 0, 270); lv_arc_set_range(a, 0, 100); lv_arc_set_value(a, 0);
     lv_obj_remove_style(a, NULL, LV_PART_KNOB); lv_obj_set_clickable(a, false);
-    lv_obj_set_style_arc_width(a, u(7), LV_PART_MAIN); lv_obj_set_style_arc_width(a, u(7), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(a, 14, LV_PART_MAIN); lv_obj_set_style_arc_width(a, 14, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(a, true, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(a, lv_color_hex(0x232B36), LV_PART_MAIN);
     lv_obj_set_style_arc_color(a, lv_color_hex(C_GREEN), LV_PART_INDICATOR);
-    cu.arcVal[k] = makeLabel(a, "--", fontP4(u(20)), 0xFFFFFF); lv_obj_align(cu.arcVal[k], LV_ALIGN_CENTER, 0, u(2));
-    lv_obj_t *cap = makeLabel(c, caps[k], fontP4(u(14)), C_MUTED);
-    lv_obj_set_width(cap, u(64)); lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(cap, u(12) + k * u(70), u(122));
+    cu.arcVal[k] = makeLabel(a, "--", fontP4(38), 0xFFFFFF); lv_obj_align(cu.arcVal[k], LV_ALIGN_CENTER, 0, 4);
+    lv_obj_t *cap = makeLabel(c, caps[k], fontP4(24), C_MUTED);
+    lv_obj_set_width(cap, COL); lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(cap, PAD + k * COL, ARC_Y + ARC - 14);
   }
 
-  // sparkline: legend row + chart
-  lv_obj_set_pos(makeLabel(c, "CPU", fontP4(u(14)), C_GREEN), u(14), u(146));
-  lv_obj_set_pos(makeLabel(c, "RAM", fontP4(u(14)), C_BLUE), u(50), u(146));
-  lv_obj_t *h1 = makeLabel(c, "1h", fontP4(u(14)), 0x5C6676); lv_obj_align(h1, LV_ALIGN_TOP_RIGHT, -u(14), u(146));
-  cu.chart = makeChart(c, u(200), u(40), 2); lv_obj_set_pos(cu.chart, u(14), u(166));
+  // last hour: legend row + chart
+  constexpr int LEG_Y = 316, CH_Y = 350, CH_H = 120;
+  lv_obj_set_pos(makeLabel(c, "CPU", fontP4(22), C_GREEN), PAD, LEG_Y);
+  lv_obj_set_pos(makeLabel(c, "RAM", fontP4(22), C_BLUE), PAD + 70, LEG_Y);
+  lv_obj_t *h1 = makeLabel(c, T("última hora", "last hour"), fontP4(22), C_AXIS); lv_obj_align(h1, LV_ALIGN_TOP_RIGHT, -PAD, LEG_Y);
+  cu.chart = makeChart(c, IN, CH_H, 3); lv_obj_set_pos(cu.chart, PAD, CH_Y);
   cu.sCpu = lv_chart_add_series(cu.chart, lv_color_hex(C_GREEN), LV_CHART_AXIS_PRIMARY_Y);
   cu.sRam = lv_chart_add_series(cu.chart, lv_color_hex(C_BLUE), LV_CHART_AXIS_PRIMARY_Y);
 
   // footer: 3 stat columns (caption over value) separated from the chart by a hairline
+  constexpr int SEP_Y = 494;
   lv_obj_t *sep = lv_obj_create(c);
-  lv_obj_set_size(sep, u(200), u(1)); lv_obj_set_pos(sep, u(14), u(214));
+  lv_obj_set_size(sep, IN, 2); lv_obj_set_pos(sep, PAD, SEP_Y);
   lv_obj_set_style_bg_color(sep, lv_color_hex(C_LINE), 0); lv_obj_set_style_border_width(sep, 0, 0);
   lv_obj_set_clickable(sep, false);
-  static const char *fcap[3] = {"TEMP", "REDE", "UPTIME"};
-  static const int fx[3] = {14, 70, 150}, fw[3] = {54, 78, 66};
+  static const char *fcap[3] = {"TEMP", T("REDE", "NETWORK"), "UPTIME"};
+  static const int fx[3] = {0, 150, 380}, fw[3] = {140, 220, IN - 380};
   for (int k = 0; k < 3; ++k) {
-    cu.footCap[k] = makeLabel(c, fcap[k], fontP4(u(14)), 0x5C6676);
-    lv_obj_set_pos(cu.footCap[k], u(fx[k]), u(220));
-    cu.footVal[k] = makeLabel(c, "--", fontP4(u(14)), C_TEXT);
-    lv_obj_set_pos(cu.footVal[k], u(fx[k]), u(240)); lv_obj_set_width(cu.footVal[k], u(fw[k]));
+    cu.footCap[k] = makeLabel(c, fcap[k], fontP4(20), C_AXIS);
+    lv_obj_set_pos(cu.footCap[k], PAD + fx[k], SEP_Y + 16);
+    cu.footVal[k] = makeLabel(c, "--", fontP4(28), C_TEXT);
+    lv_obj_set_pos(cu.footVal[k], PAD + fx[k], SEP_Y + 46); lv_obj_set_width(cu.footVal[k], fw[k]);
     lv_label_set_long_mode(cu.footVal[k], LV_LABEL_LONG_CLIP);
   }
-  lv_obj_set_style_text_font(cu.footVal[0], fontP4(u(20)), 0);
-  lv_obj_set_pos(cu.footVal[0], u(fx[0]), u(236));
 }
 
-// ---- detail: 2x2 mini charts with Y scale + info column
+// ---- detail: 2x2 charts with Y scale + info column
+static constexpr int D_TOP = 96, D_GRID_W = 900, D_INFO_X = D_GRID_W + GAP, D_H = SCR_H - TOP + 12 - MARGIN;
 static void buildMini(int k, int x, int y, const char *title, uint32_t color) {
   MiniChart &m = mc[k];
-  m.box = cardBox(detailBox, x, y, u(166), u(112));
-  m.title = makeLabel(m.box, title, fontP4(u(14)), color); lv_obj_set_pos(m.title, u(10), u(6));
-  m.value = makeLabel(m.box, "--", fontP4(u(14)), 0xFFFFFF);
-  lv_obj_set_width(m.value, u(90)); lv_obj_set_pos(m.value, u(66), u(6));
+  constexpr int W = (D_GRID_W - GAP) / 2, H = (D_H - D_TOP - GAP) / 2;
+  constexpr int AX_W = 70, CX = AX_W + 8, CY = 60, CW = W - CX - 20, CH = H - CY - 44;
+  m.box = cardBox(detailBox, x, y, W, H);
+  m.title = makeLabel(m.box, title, fontP4(26), color); lv_obj_set_pos(m.title, 18, 14);
+  m.value = makeLabel(m.box, "--", fontP4(30), 0xFFFFFF);
+  lv_obj_set_width(m.value, 220); lv_obj_set_pos(m.value, W - 20 - 220, 12);
   lv_obj_set_style_text_align(m.value, LV_TEXT_ALIGN_RIGHT, 0);
-  m.chart = makeChart(m.box, u(120), u(60), 3); lv_obj_set_pos(m.chart, u(38), u(30));
+  m.chart = makeChart(m.box, CW, CH, 3); lv_obj_set_pos(m.chart, CX, CY);
   m.ser = lv_chart_add_series(m.chart, lv_color_hex(color), LV_CHART_AXIS_PRIMARY_Y);
   lv_obj_set_style_bg_opa(m.chart, LV_OPA_20, LV_PART_ITEMS);   // soft fill under the line
   lv_obj_t **ax[3] = {&m.yTop, &m.yMid, &m.yBot};
-  static const int ay[3] = {24, 52, 80};
   for (int j = 0; j < 3; ++j) {
-    *ax[j] = makeLabel(m.box, j == 0 ? "100" : j == 1 ? "50" : "0", fontP4(u(14)), 0x5C6676);
-    lv_obj_set_width(*ax[j], u(32)); lv_obj_set_pos(*ax[j], u(2), u(ay[j]));
+    *ax[j] = makeLabel(m.box, j == 0 ? "100" : j == 1 ? "50" : "0", fontP4(20), C_AXIS);
+    lv_obj_set_width(*ax[j], AX_W); lv_obj_set_pos(*ax[j], 0, CY + j * (CH - 1) / 2 - 12);
     lv_obj_set_style_text_align(*ax[j], LV_TEXT_ALIGN_RIGHT, 0);
   }
-  lv_obj_set_pos(makeLabel(m.box, "-60m", fontP4(u(14)), 0x5C6676), u(38), u(92));
-  lv_obj_t *now = makeLabel(m.box, T("agora", "now"), fontP4(u(14)), 0x5C6676);
-  lv_obj_align(now, LV_ALIGN_TOP_RIGHT, -u(8), u(92));
+  lv_obj_set_pos(makeLabel(m.box, "-60m", fontP4(20), C_AXIS), CX, CY + CH + 8);
+  lv_obj_t *now = makeLabel(m.box, T("agora", "now"), fontP4(20), C_AXIS);
+  lv_obj_align(now, LV_ALIGN_TOP_RIGHT, -20, CY + CH + 8);
 }
 
 static void buildServersScreen(lv_obj_t *scr) {
@@ -221,40 +232,43 @@ static void buildServersScreen(lv_obj_t *scr) {
   lv_obj_set_style_border_width(serversView, 0, 0); lv_obj_set_style_pad_all(serversView, 0, 0);
   lv_obj_set_scrollable(serversView, false);
   addBackButton(serversView);
-  lv_obj_t *t = makeLabel(serversView, T("Servidores", "Servers"), fontP4(u(20)), 0xFFFFFF); lv_obj_align(t, LV_ALIGN_TOP_LEFT, u(52), u(6));
-  statusLbl = makeLabel(serversView, T("conectando...", "connecting..."), fontP4(u(14)), C_MUTED);
-  lv_obj_set_width(statusLbl, u(260)); lv_obj_set_pos(statusLbl, SCR_W - u(268), u(10));
+  lv_obj_t *t = makeLabel(serversView, T("Servidores", "Servers"), FONT_M, 0xFFFFFF); lv_obj_set_pos(t, dp(54), 22);
+  statusLbl = makeLabel(serversView, T("conectando...", "connecting..."), FONT_S, C_MUTED);
+  lv_obj_set_width(statusLbl, 600); lv_obj_set_pos(statusLbl, SCR_W - MARGIN - 600, 30);
   lv_obj_set_style_text_align(statusLbl, LV_TEXT_ALIGN_RIGHT, 0);
 
-  overview = plainBox(serversView); lv_obj_set_size(overview, u(480), u(270)); lv_obj_set_pos(overview, (SCR_W - u(480)) / 2, u(46));   // 480 px S3 layout, centred
-  buildCard(0, u(8)); buildCard(1, u(244));
+  overview = plainBox(serversView); lv_obj_set_size(overview, SCR_W - 2 * MARGIN, CARD_H); lv_obj_set_pos(overview, MARGIN, TOP);
+  buildCard(0, 0); buildCard(1, CARD_W + GAP);
 
-  detailBox = plainBox(serversView); lv_obj_set_size(detailBox, u(480), u(280)); lv_obj_set_pos(detailBox, (SCR_W - u(480)) / 2, u(38));
+  // detail: under the screen header, with its own title and "Overview" button
+  detailBox = plainBox(serversView); lv_obj_set_size(detailBox, SCR_W - 2 * MARGIN, D_H); lv_obj_set_pos(detailBox, MARGIN, TOP - 12);
   lv_obj_set_hidden(detailBox, true);
-  dTitle = makeLabel(detailBox, "", fontP4(u(20)), 0xFFFFFF); lv_obj_set_pos(dTitle, u(10), 0);
-  lv_obj_set_width(dTitle, u(220)); lv_label_set_long_mode(dTitle, LV_LABEL_LONG_DOT);
-  dSub = makeLabel(detailBox, "", fontP4(u(14)), C_MUTED); lv_obj_set_pos(dSub, u(10), u(26));
-  lv_obj_set_width(dSub, u(330)); lv_label_set_long_mode(dSub, LV_LABEL_LONG_DOT);
+  dTitle = makeLabel(detailBox, "", fontP4(34), 0xFFFFFF); lv_obj_set_pos(dTitle, 4, 0);
+  lv_obj_set_width(dTitle, 760); lv_label_set_long_mode(dTitle, LV_LABEL_LONG_DOT);
+  dSub = makeLabel(detailBox, "", fontP4(22), C_MUTED); lv_obj_set_pos(dSub, 4, 46);
+  lv_obj_set_width(dSub, 960); lv_label_set_long_mode(dSub, LV_LABEL_LONG_DOT);
   lv_obj_t *back = lv_button_create(detailBox);
-  lv_obj_set_size(back, u(120), u(30)); lv_obj_set_pos(back, u(352), 0);
-  lv_obj_set_style_bg_color(back, lv_color_hex(0x1C2430), 0); lv_obj_set_style_radius(back, u(10), 0);
+  lv_obj_set_size(back, 220, 60); lv_obj_set_pos(back, SCR_W - 2 * MARGIN - 220, 4);
+  lv_obj_set_style_bg_color(back, lv_color_hex(0x1C2430), 0); lv_obj_set_style_radius(back, 16, 0);
   lv_obj_set_style_shadow_width(back, 0, 0);
-  lv_obj_t *bl = makeLabel(back, T(LV_SYMBOL_LEFT " Visão geral", LV_SYMBOL_LEFT " Overview"), fontP4(u(14)), 0xFFFFFF); lv_obj_center(bl);
+  lv_obj_t *bl = makeLabel(back, T(LV_SYMBOL_LEFT "  Visão geral", LV_SYMBOL_LEFT "  Overview"), fontP4(24), 0xFFFFFF); lv_obj_center(bl);
   lv_obj_add_event_cb(back, closeDetail, LV_EVENT_CLICKED, NULL);
 
-  buildMini(0, u(8), u(48), "CPU", C_GREEN);
-  buildMini(1, u(180), u(48), "RAM", C_BLUE);
-  buildMini(2, u(8), u(166), T("Disco", "Disk"), C_ORANGE);
-  buildMini(3, u(180), u(166), T("Rede", "Network"), C_PURPLE);
+  constexpr int MW = (D_GRID_W - GAP) / 2, MH = (D_H - D_TOP - GAP) / 2;
+  buildMini(0, 0, D_TOP, "CPU", C_GREEN);
+  buildMini(1, MW + GAP, D_TOP, "RAM", C_BLUE);
+  buildMini(2, 0, D_TOP + MH + GAP, T("Disco", "Disk"), C_ORANGE);
+  buildMini(3, MW + GAP, D_TOP + MH + GAP, T("Rede", "Network"), C_PURPLE);
 
-  // info column: 6 caption/value pairs, 37 px each -> fits the 230 px card
-  lv_obj_t *info = cardBox(detailBox, u(352), u(48), u(120), u(230));
-  static const char *caps[INFO_N] = {"STATUS", "TEMPERATURA", "UPTIME", "LOAD AVG", "REDE", "AGENTE"};
+  // info column: 6 caption/value pairs over the full height of the charts
+  constexpr int INFO_W = SCR_W - 2 * MARGIN - D_INFO_X, INFO_H = D_H - D_TOP, ROW = (INFO_H - 16) / INFO_N;
+  lv_obj_t *info = cardBox(detailBox, D_INFO_X, D_TOP, INFO_W, INFO_H);
+  static const char *caps[INFO_N] = {"STATUS", T("TEMPERATURA", "TEMPERATURE"), "UPTIME", "LOAD AVG", T("REDE", "NETWORK"), T("AGENTE", "AGENT")};
   for (int k = 0; k < INFO_N; ++k) {
-    lv_obj_t *c = makeLabel(info, caps[k], fontP4(u(14)), 0x5C6676);
-    lv_obj_set_pos(c, u(10), u(6) + k * u(37));
-    dInfoVal[k] = makeLabel(info, "--", fontP4(u(14)), C_TEXT);
-    lv_obj_set_pos(dInfoVal[k], u(10), u(23) + k * u(37)); lv_obj_set_width(dInfoVal[k], u(104));
+    lv_obj_t *c = makeLabel(info, caps[k], fontP4(20), C_AXIS);
+    lv_obj_set_pos(c, 20, 14 + k * ROW);
+    dInfoVal[k] = makeLabel(info, "--", fontP4(26), C_TEXT);
+    lv_obj_set_pos(dInfoVal[k], 20, 40 + k * ROW); lv_obj_set_width(dInfoVal[k], INFO_W - 40);
     lv_label_set_long_mode(dInfoVal[k], LV_LABEL_LONG_DOT);
   }
 }
