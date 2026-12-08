@@ -5,6 +5,7 @@
 
 // 480x320 em 3,5": sqrt(480² + 320²) / 3,5 ≈ 165 dpi (a densidade de referência de dp()).
 const BoardInfo kBoard = {
+  BoardId::S3_35IN,
   "ESP32-S3 3.5\"",
   480, 320,
   165,

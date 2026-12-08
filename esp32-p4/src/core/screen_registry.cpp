@@ -3,6 +3,20 @@
 #include "core/screen_registry.h"
 
 const ScreenLifecycle *const kScreenTable[] = {
-  &kHomeScreen,   // ocupa SCREEN_MENU até o menu ser portado
+  &kMenuScreen,
+  &kSettingsScreen,
+  &kClockScreen,
+  &kWeatherScreen,
+  &kCalendarScreen,
+  &kFinanceScreen,
+  &kFlightRadarScreen,
+  &kAirportScreen,
+  &kPhotosScreen,
+  &kSkyScreen,
+  &kServersScreen,
+  &kF1Screen,
+  &kFootballScreen,
+  &kGardenScreen,
+  &kArtScreen,
 };
 const uint8_t kScreenTableCount = sizeof(kScreenTable) / sizeof(kScreenTable[0]);

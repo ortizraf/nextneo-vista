@@ -13,6 +13,20 @@ void setLabelIfChanged(lv_obj_t *label, const char *text) {
   lv_label_set_text(label, text);
 }
 
+// Style setters always re-layout/redraw, even with the same value: skip when unchanged.
+void setTextColorIfChanged(lv_obj_t *obj, uint32_t hex) {
+  if (!obj) return;
+  const lv_color_t c = lv_color_hex(hex);
+  if (!lv_color_eq(lv_obj_get_style_text_color(obj, LV_PART_MAIN), c)) lv_obj_set_style_text_color(obj, c, 0);
+}
+
+void setColorIfChanged(lv_obj_t *obj, lv_style_prop_t prop, lv_color_t color, lv_style_selector_t selector) {
+  if (!obj) return;
+  if (lv_color_eq(lv_obj_get_style_prop(obj, (lv_part_t)(selector & 0xFF0000), prop).color, color)) return;
+  lv_style_value_t v; v.color = color;
+  lv_obj_set_local_style_prop(obj, prop, v, selector);
+}
+
 lv_obj_t *makeLabel(lv_obj_t *parent, const char *txt, const lv_font_t *font, uint32_t color) {
   lv_obj_t *label = lv_label_create(parent);
   lv_label_set_text(label, txt);

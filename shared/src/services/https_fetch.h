@@ -1,6 +1,7 @@
 #pragma once
 #include <WiFiClientSecure.h>
 #include "services/psram_alloc.h"
+#include "services/http_limits.h"
 
 // Minimum largest-free-block of internal RAM needed to try a TLS handshake.
 // Below this the handshake would fail with -32512 (MBEDTLS_ERR_SSL_ALLOC_FAILED)

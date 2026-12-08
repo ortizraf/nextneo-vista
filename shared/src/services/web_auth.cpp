@@ -1,5 +1,6 @@
 #include "core/i18n.h"
 #include "services/web_auth.h"
+#include "core/app_core.h"
 #include <Preferences.h>
 #include <esp_random.h>
 #include <mbedtls/sha256.h>
@@ -50,7 +51,10 @@ static Session *findSession(WebServer &server) {
   return nullptr;
 }
 
+// Sessions and credentials are also changed by Settings (UI thread, webAuthSet), so the
+// web task reads/writes them under UiLock.
 bool webAuthCheck(WebServer &server) {
+  UiLock ui;
   Session *s = findSession(server);
   if (!s) return false;
   s->lastMs = millis();                       // sliding: 10 min after the last request
@@ -176,6 +180,7 @@ void webAuthBegin(WebServer &server) {
     const String next = safeNext(server.arg("next"));
     if ((int32_t)(millis() - lockedUntil) < 0) { sendLogin(server, next, T("Muitas tentativas. Aguarde 30 segundos.", "Too many attempts. Wait 30 seconds.")); return; }
     char h[65]; hashPass(server.arg("p").c_str(), h);
+    UiLock ui;
     const bool ok = sameStr(server.arg("u").c_str(), gUser) & sameStr(h, gPassHash);
     if (!ok) {
       if (++fails >= MAX_FAILS) { fails = 0; lockedUntil = millis() + LOCK_MS; }
@@ -198,7 +203,7 @@ void webAuthBegin(WebServer &server) {
     server.send(302, "text/plain", "");
   });
   server.on("/logout", HTTP_GET, [&server]() {
-    if (Session *s = findSession(server)) s->token[0] = 0;
+    { UiLock ui; if (Session *s = findSession(server)) s->token[0] = 0; }
     server.sendHeader("Set-Cookie", "nnv=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
     server.sendHeader("Location", "/login");
     server.send(302, "text/plain", "");

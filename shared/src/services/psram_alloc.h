@@ -69,6 +69,14 @@ class PsramBuffer : public Stream {
   int read() override { return -1; }
   int peek() override { return -1; }
   void flush() override {}
+#if CONFIG_IDF_TARGET_ESP32P4
+  // Takes ownership of a psramMalloc'ed block of `cap` bytes (+1 for the NUL) holding
+  // `len` bytes: lets the P4 gzip path swap in the inflated body without another copy.
+  void adopt(uint8_t *p, size_t len, size_t cap) {
+    if (data_) heap_caps_free(data_);
+    data_ = p; len_ = len; cap_ = cap; overflow_ = false; data_[len_] = 0;
+  }
+#endif
   const uint8_t *data() const { return data_; }
   const char *c_str() const { return (const char *)data_; }
   size_t length() const { return len_; }

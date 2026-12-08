@@ -6,6 +6,7 @@
 Shared sh;
 SemaphoreHandle_t mtx;
 QueueHandle_t cmdQ;
+SemaphoreHandle_t uiMtx;
 Config cfg;
 Preferences prefs;
 

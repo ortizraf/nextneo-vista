@@ -4,6 +4,10 @@
 #include "core/app_core.h"
 #include "core/web_ui.h"
 #include "modules/finance/finance.h"
+#include "core/board.h"
+
+// Card layout choice, only on the 5" board: "finLayout" 0 = grade, 1 = carrossel.
+static bool layoutOption() { return kBoard.id == BoardId::P4_5IN; }
 
 static void financeCard(String &html) {
   xSemaphoreTake(finMtx, portMAX_DELAY);
@@ -75,6 +79,14 @@ if(!s.value){r.remove();return}s.name='sym'+n;l.name='lbl'+n;n++});if(!n){alert(
 [['AAPL','Apple'],['PETR4.SA','Petrobras'],['^BVSP','Ibovespa'],['ETH-USD','Ethereum'],['GBPBRL=X','Pound to real']].forEach(([s,l])=>{
 const c=document.createElement('button');c.type='button';c.className='chip';c.textContent='+ '+s;c.onclick=()=>addRow(s,l);document.getElementById('chips').appendChild(c)});
 </script>)HTML");
+  if (layoutOption()) {
+    const bool car = prefs.getUChar("finLayout", 0) == 1;
+    String sel = String("<label>") + T("Disposição na tela", "Screen layout") + "<select name=\"layout\">"
+      "<option value=\"0\"" + (car ? "" : " selected") + ">" + T("Grade (todos os ativos de uma vez)", "Grid (all assets at once)") + "</option>"
+      "<option value=\"1\"" + (car ? " selected" : "") + ">" + T("Carrossel (3 por vez, deslizar para o lado)", "Carousel (3 at a time, slide sideways)") + "</option>"
+      "</select></label>";
+    c.replace("<button type=\"submit\">", sel + "<button type=\"submit\">");
+  }
   c.replace("%ROWS%", rows);
   c.replace("%MAX%", String(FINANCE_MAX_ASSETS));
   html += c;
@@ -99,12 +111,19 @@ static void financeRoutes(WebServer &server) {
       snprintf(a.label, sizeof a.label, "%s", lbl.c_str());
       input[count++] = a;
     }
+    if (layoutOption() && server.hasArg("layout")) {
+      const uint8_t l = server.arg("layout") == "1" ? 1 : 0;
+      if (prefs.getUChar("finLayout", 0) != l) {
+        prefs.putUChar("finLayout", l);
+        xSemaphoreTake(finMtx, portMAX_DELAY); fin.configVersion++; xSemaphoreGive(finMtx);   // screen rebuilds the cards
+      }
+    }
     String notice;
     if (!count) notice = T("Nenhum símbolo válido; lista mantida.", "No valid symbol; list kept.");
     else if (!setFinanceAssets(input, count)) notice = T("Não foi possível salvar a lista.", "Could not save the list.");
     else {
       notice = String(T("Finance salvo com ", "Finance saved with ")) + String(count) + (count == 1 ? T(" ativo.", " asset.") : T(" ativos.", " assets."));
-      if (activeScreenId() == SCREEN_FINANCE) postScreenJob(JOB_UPDATE);
+      if (activeScreenId() == SCREEN_FINANCE) { UiLock ui; postScreenJob(JOB_UPDATE); }
       else notice += T(" Abra a tela Finance para consultar.", " Open the Finance screen to check.");
     }
     if (!invalid.isEmpty()) notice += T(" Ignorados (caracteres inválidos): ", " Ignored (invalid characters): ") + invalid + ".";

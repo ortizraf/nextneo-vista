@@ -7,7 +7,16 @@
 // (core/screen_lifecycle.h), mais o cartão web kBoardWeb (core/web_ui.h).
 #include <stdint.h>
 
+// Identificador de cada placa (como um enum do Java). O código comum usa para mostrar
+// opções que só existem em uma placa, ex.: if (kBoard.id == BoardId::P4_5IN) ...
+// Placa nova: acrescente um valor aqui (no fim, para não mudar os existentes).
+enum class BoardId : uint8_t {
+  S3_35IN,   // ESP32-S3 3,5" 480x320 (esp32-s3/)
+  P4_5IN,    // ESP32-P4 5" 1280x720, Waveshare ESP32-P4-WIFI6-Touch-LCD-5 (esp32-p4/)
+};
+
 struct BoardInfo {
+  BoardId id;              // qual placa é (ver BoardId)
   const char *name;        // ex.: "ESP32-S3 3.5\"" (aparece na página web)
   uint16_t width;          // resolução na orientação usada pelo app (pixels)
   uint16_t height;

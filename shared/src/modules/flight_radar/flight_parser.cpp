@@ -1,6 +1,9 @@
 #include "modules/flight_radar/flight_parser.h"
 #include <math.h>
 #include <string.h>
+#if __has_include(<sdkconfig.h>)
+#include <sdkconfig.h>
+#endif
 
 static bool readNumber(JsonObjectConst obj, const char *key, float &value) {
   JsonVariantConst v = obj[key];
@@ -21,8 +24,14 @@ static void copyTrimmed(JsonVariantConst value, char *target, size_t size) {
   if (value.isNull() || !value.is<const char *>()) return;
   const char *source = value.as<const char *>();
   size_t length = strlen(source);
-  while (length && source[length - 1] == ' ') --length;
-  while (length && *source == ' ') { ++source; --length; }
+#if CONFIG_IDF_TARGET_ESP32P4
+  // ADS-B pads unknown characters with '@' (e.g. flight "@@@@@@@@"): trim it like spaces
+  auto pad = [](char c) { return c == ' ' || c == '@'; };
+#else
+  auto pad = [](char c) { return c == ' '; };
+#endif
+  while (length && pad(source[length - 1])) --length;
+  while (length && pad(*source)) { ++source; --length; }
   if (length >= size) length = size - 1;
   memcpy(target, source, length);
   target[length] = '\0';
@@ -35,6 +44,15 @@ bool parseAdsbLolAircraftObject(JsonObjectConst obj, Aircraft &a) {
       lat < -90 || lat > 90 || lon < -180 || lon > 180) return false;
   copyTrimmed(obj["hex"], a.icao24, sizeof a.icao24);
   copyTrimmed(obj["flight"], a.callsign, sizeof a.callsign);
+#if CONFIG_IDF_TARGET_ESP32P4
+  // junk callsign (special characters left after trimming): drop it, the UI then shows
+  // the registration or the hex code instead
+  for (const char *c = a.callsign; *c; ++c)
+    if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) {
+      a.callsign[0] = '\0';
+      break;
+    }
+#endif
   copyTrimmed(obj["t"], a.type, sizeof a.type);
   copyTrimmed(obj["r"], a.registration, sizeof a.registration);
   copyTrimmed(obj["category"], a.category, sizeof a.category);

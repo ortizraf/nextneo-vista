@@ -10,7 +10,11 @@ namespace football {
 
 enum League : uint8_t { L_CL, L_LIB, L_CWC, L_WC, L_SUL, L_UEL, L_INT, L_COUNT };   // L_INT has no tab: shown under MUN
 extern const char *const kLeagueShort[L_COUNT];   // until the logo arrives
+#if CONFIG_IDF_TARGET_ESP32P4                      // 5" 1280x720: crests drawn ~2.2x bigger
+constexpr int MAX_M = 24, CREST = 88, LEAGUE_LOGO = 64;
+#else
 constexpr int MAX_M = 24, CREST = 40, LEAGUE_LOGO = 30;
+#endif
 inline uint32_t leagueImgId(int L) { return 0x80000200u + (uint32_t)L; }   // new base: old ids meant other leagues   // crest cache/file key
 constexpr uint32_t LIVE_TTL_MS = 40000, IDLE_TTL_MS = 10UL * 60 * 1000;
 enum MState : uint8_t { ST_PRE = 0, ST_IN, ST_POST };

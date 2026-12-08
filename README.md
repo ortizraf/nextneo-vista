@@ -968,13 +968,15 @@ Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções 
 | `partitions_32MB.csv` | dois slots de app de 8 MB (OTA futura) + LittleFS de ~16 MB |
 | `src/main.cpp`, `src/app_screens.h` | iguais em estrutura à S3; `SCR_W`/`SCR_H` = 720×1280 (retrato) |
 | `src/core/board.cpp` | contrato da placa (dpi 294, todos os recursos marcados) |
-| `src/core/display_dsi.cpp` | LVGL pronto (display, buffer em PSRAM, touch); **envio ao painel e leitura do touch são TODO** |
+| `src/core/display_dsi.cpp` + `display_rotate`, `display_fb_sync`, `display_perf`, `touch_gt911` | painel HX8394 (DSI) em paisagem com rotação por software, dois framebuffers sincronizados pelo PPA, touch GT911 e medição opcional. Detalhes, números e o que não funcionou: [`docs/p4-display.md`](docs/p4-display.md) |
 | `src/core/ui_kit.cpp` | o kit da S3 com tamanhos em `dp()` |
 | `src/core/board_web.cpp` | card "Placa" na página web (resolução, recursos) |
 | `src/modules/home/home_screen.cpp` | tela inicial de teste: placa, versão, Wi-Fi e IP |
 | `src/modules/flight_radar/flight_radar.cpp` | API do radar provisória (até a tela do radar ser portada) |
 
 Toda a parte comum (página web com login/log/versão, Wi-Fi, NTP, tarefa de rede, APIs, fotos no LittleFS, favoritos do Futebol) já vem de `shared/`. **O esqueleto compila no Docker sem a placa:** `./tools/firmware.sh p4 build` gera ~1,8 MB (de um slot de 8 MB).
+
+**Display e desempenho:** leia [`docs/p4-display.md`](docs/p4-display.md) antes de mexer em `src/core/display_*`. Lá estão o caminho de um quadro até a tela, os tempos medidos, as otimizações (rotação alinhada ao cache, cópia pelo PPA), o que foi tentado sem sucesso (cache L2 via `custom_sdkconfig` quebra o Wi-Fi; `LV_USE_PPA`) e como ligar a medição (`NNV_DISPLAY_PERF`).
 
 **VERIFICAR NA PLACA (quando chegar):**
 
