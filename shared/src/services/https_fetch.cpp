@@ -60,7 +60,7 @@ static int fetchOnce(WiFiClientSecure &client, const char *url, PsramBuffer &bod
   body.clear();
   if (!client.connected() && !tlsMemoryAvailable(url)) return HTTPC_ERROR_TOO_LESS_RAM;
   HTTPClient http;
-  http.setTimeout(timeoutMs);
+  http.setTimeout(timeoutMs);                      // waiting for the headers: HTTPClient yields here
   http.setConnectTimeout(timeoutMs);
   http.setReuse(reuse);
   http.useHTTP10(false);
@@ -90,6 +90,7 @@ static int fetchOnce(WiFiClientSecure &client, const char *url, PsramBuffer &bod
   if (status == HTTP_CODE_OK || status == HTTP_CODE_NOT_FOUND) {
     const int size = http.getSize();
     if (size > 0) body.reserve((size_t)size);
+    http.setTimeout(httpStallTimeout(timeoutMs));    // body: the read spins, stay below the task watchdog
     // (Tried: reading in 8 KB blocks instead of writeToStream's ~1.4 KB. A 421 KB map took
     // the same time: the limit is Wi-Fi + TLS decryption on the ESP32, not the copy.)
     const int written = http.writeToStream(&body);

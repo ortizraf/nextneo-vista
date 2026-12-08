@@ -4,6 +4,7 @@
 //   GET  /api/collections/systems/records/<id>       -> status + info (cpu, mp, dp, u, dt, la...)
 //   GET  /api/collections/system_stats/records       -> last 60 x "1m" samples for the charts
 // Network work runs on the worker task (serversFetch); everything else on the LVGL thread.
+#include "services/http_limits.h"
 #include "core/app_core.h"
 #include "modules/servers/servers_internal.h"
 #include "modules/servers/servers_retry.h"
@@ -143,6 +144,7 @@ static bool login(uint8_t i, const String &base, const char *user, const char *p
   JsonDocument body; body["identity"] = user; body["password"] = pass;
   String payload; serializeJson(body, payload);
   const int code = http.POST(payload);
+  http.setTimeout(httpStallTimeout(6000));   // getString() spins while waiting (http_limits.h)
   if (code != 200) {
     String resp = code > 0 ? http.getString() : String();
     http.end();
@@ -171,6 +173,7 @@ static int getJson(const String &url, const String &token, JsonDocument &doc, Js
   if (!http.begin(url)) return -100;
   http.addHeader("Authorization", token);
   const int code = http.GET();
+  http.setTimeout(httpStallTimeout(8000));   // ArduinoJson reads the stream spinning (http_limits.h)
   if (code == 200) {
     if (deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) { http.end(); return -101; }
   }
