@@ -78,12 +78,31 @@ Outros ajustes da P4 no mesmo período:
 - **Radar:** indicativo com `@` (preenchimento do ADS-B) ou outros caracteres especiais fica
   vazio, e a lista mostra a matrícula ou o hex (`shared/.../flight_parser.cpp`, só na P4).
 
+### Orientação, proteção da troca e relógio do painel
+
+- **Orientação escolhida na página web** (card "Orientação da tela"): USB à direita é a
+  rotação de 270°, o padrão; USB à esquerda é 90°. Fica em `prefs` (`panelRot`) e vale no
+  próximo boot, porque a página reinicia a placa. As duas rotações são funções puras em
+  `rotate_band.*`, com o mesmo custo; `bandAlignOffset()` muda o alinhamento ao cache
+  conforme o lado. O 2º dedo do touch é espelhado junto (`touch_gt911.cpp`).
+- **Proteção da troca de quadro** (`frame_swap_guard.h`): se o vsync não confirma a troca,
+  o quadro seguinte copia a tela inteira para o outro buffer, e não só a área suja. Depois de
+  20 falhas seguidas, a placa registra o motivo na RAM que sobrevive ao reset
+  (`Antes do reinício: ...` no próximo boot) e reinicia, em vez de ficar travada.
+- **Relógio DPI fixo em 48 MHz** (~46 Hz):
+  - a 58 MHz o painel piscava azul-claro quando Wi-Fi, gravação na flash e redesenho
+    disputavam a PSRAM;
+  - a **42 MHz** o HX8394 mostra uma faixa azul no topo da tela. Não use.
+- **Tela ciano seguida de reinício** não é problema do display: é o *task watchdog* do
+  núcleo 0. Veja [`rede-e-watchdog.md`](rede-e-watchdog.md).
+
 ## 4. O que foi tentado e NÃO funcionou
 
 | tentativa | resultado | por quê |
 |---|---|---|
 | Rotação pelo PPA, **síncrona** | pior | a CPU ficava esperando cada faixa |
 | `LV_USE_PPA` (unidade de desenho PPA do LVGL 9.6) | +6% e um bug visual no Radar | o PPA só pega preenchimentos e imagens opacos e simples, e quase tudo na interface tem transparência, gradiente ou cantos. Precisou de um shim para o ESP-IDF 5.5. Removido |
+| Relógio DPI a 42 MHz (menos tráfego na PSRAM) | faixa azul no topo da tela | o HX8394 não fecha a linha nessa frequência; voltou para 48 MHz |
 | Cache L2 256 KB / linha 128 B (`custom_sdkconfig`) | cópias de 48 → 76 MB/s, mas **sem Wi-Fi** | recompilar o framework baixa o ESP-Hosted 2.13.x, que não conversa com o firmware do C6. Fixar a versão com `custom_component_*` quebra os headers de Wi-Fi do Arduino. O framework no volume Docker ficou contaminado e precisou ser apagado (ver abaixo) |
 
 Se um dia valer a pena o cache maior: compilar a P4 em **ESP-IDF puro com o Arduino como

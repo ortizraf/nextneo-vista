@@ -1,5 +1,6 @@
 #include "core/i18n.h"
 #include "services/web_auth.h"
+#include "services/web_nav.h"
 #include "core/app_core.h"
 #include <Preferences.h>
 #include <esp_random.h>
@@ -62,7 +63,11 @@ bool webAuthCheck(WebServer &server) {
 }
 
 void webAuthDeny(WebServer &server) {
-  if (server.method() == HTTP_GET) {
+  const WebDeny action = webDenyAction(server.method() == HTTP_GET, server.uri().c_str());
+  if (action == WebDeny::LOGIN_HOME) {            // form sent after the session expired (web_nav.h)
+    server.sendHeader("Location", "/login");
+    server.send(303, "text/plain", "");
+  } else if (action == WebDeny::LOGIN_NEXT) {
     String next = server.uri();
     if (server.args()) {
       next += '?';

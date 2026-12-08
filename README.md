@@ -305,6 +305,7 @@ Para conferir a tabela gravada na placa (só leitura):
 | Tela preta após gravar | Aperte RESET. Se continuar, olhe o monitor serial (`gfx->begin FAILED` indica problema de display ou framebuffer). |
 | `SSL - Memory allocation failed (-32512)` | Falta de RAM **interna** para o TLS (veja a seção 6). No monitor, confira `maior bloco` nas linhas `[net]` e `[mem]`. Abaixo de ~22 KB o handshake falha. |
 | Finanças sem atualizar | Veja no log: `HTTP 429` (limite do Yahoo; o app respeita `Retry-After`), `HTTP 401`/`403` (API recusou) ou `erro de transporte` + `[mem]` (memória/TLS). |
+| Tela toda azul ciano e a placa reinicia sozinha | Quase sempre é o *task watchdog*: algo prendeu o núcleo 0 por 5 s. Leia o motivo no log (`Reset anterior: TASK_WDT`) e o *core dump* da flash. Causas já corrigidas e passo a passo da investigação em [`docs/rede-e-watchdog.md`](docs/rede-e-watchdog.md). |
 | Radar sem mapa | O mapa é opcional (botão **MAPA**). Em caso de falha, o app tenta de novo após 60 s; o log mostra `Mapa: ...`. |
 
 ### O que observar no monitor serial
@@ -431,6 +432,8 @@ GET https://api.open-meteo.com/v1/forecast?...   a mesma chamada da tela Clima (
 ### Servidores
 Estado dos servidores de casa (CPU, memória, disco etc.) lido do Beszel. Atualiza a cada 10 s enquanto a tela está aberta. Login e sistemas são configurados na página web.
 
+- **Na P4 (5"):** layout próprio para 1280×720, no padrão de Finanças. A visão geral tem dois cartões na largura toda, cada um com medidores de CPU, RAM e disco, o gráfico da última hora e um rodapé com temperatura, rede e uptime. O detalhe tem quatro gráficos (2×2) com escala e uma coluna de informações. Código: `esp32-p4/src/modules/servers/servers_screen.cpp`.
+
 **APIs consultadas** (só enquanto esta tela está aberta):
 
 ```text
@@ -443,6 +446,8 @@ GET  {hub}/api/collections/system_stats/records?perPage=60&sort=-created&skipTot
 
 ### Aeroporto
 Mapa do aeroporto com os aviões no solo e em pouso/decolagem (até ~200 m de altura).
+
+- **Mapa de ruas ao fundo:** JPEG do Esri cobrindo 5×5 km em volta do aeroporto, baixado uma vez por aeroporto. A S3 pede 1024×1024 px; a P4, 768×768 px (cerca de 44% menos dados; as ruas aparecem fracas de propósito). Constante `BASE_PX` em `shared/src/modules/flight_airport/airport_internal.h`. O Radar da P4 usa 666×666 px (1:1 com o escopo), sem mudança. Tabela completa em [`docs/rede-e-watchdog.md`](docs/rede-e-watchdog.md), seção 4.
 
 - **Dados:** adsb.fi é a fonte principal desta tela (o ADSB.lol respondia 429 quase sempre aqui), com no mínimo 3,5 s entre consultas; ADSB.lol é o reserva, usado só enquanto o adsb.fi estiver em pausa. Uma rede que responde 429 ou falha fica em pausa 10 s, dobrando até 60 s; cada resposta boa reduz a pausa pela metade. Uma só rede por atualização (nunca mistura). Só enquanto a tela está aberta; entre consultas os aviões em movimento seguem pela posição estimada.
 - **Movimento "ao vivo":** aviões acima de 30 kt com rumo conhecido são mostrados na posição estimada para agora (último dado + velocidade × tempo, no máximo 15 s à frente), como no Radar. Quando chega um dado novo, o ícone corrige a rota em 0,8 s, sem pular. Aviões lentos ou parados mostram só posições reportadas.
@@ -480,7 +485,11 @@ GET https://geocoding-api.open-meteo.com/v1/search?count=1&name={cidade}[&countr
 
 ### Calendário e Arte
 
-Sem chamadas de API: tudo é calculado na placa.
+Sem chamadas de API para a arte e o calendário: tudo é calculado na placa. Só os feriados nacionais vêm da BrasilAPI.
+
+- **Gato do fundo** (página web, card "Calendário"): Frajola, Tricolor, Laranja, Cinza rajado e Aleatório, que sorteia um dos quatro a cada abertura sem repetir o anterior. Na P4 há também dois pares, **Frajola + tricolor** e **Laranja + cinza rajado**, listados logo acima de Aleatório. O Aleatório continua sorteando só os gatos sozinhos.
+- **Arte:** fundo e gatos vêm de `assets/calendar/` e são gerados por `tools/calendar_art.py` (Pillow e numpy) em `<placa>/src/modules/calendar/calendar_art.c`. Os pares só são gerados para a P4 (`PAIRS`, `PAIR_SIZES`): dois gatos menores no toco, o da direita espelhado e atrás. O arquivo da S3 sai idêntico.
+- **Valores salvos:** o número da opção fica na NVS (`calCat`) e nunca muda de significado; opção nova entra no fim do `enum` (`shared/src/modules/calendar/calendar_cats.h`). A ordem da lista vem de `calendarCatMenu()`. Uma placa sem a arte dos pares mostra a Frajola.
 
 ### Céu
 
@@ -551,8 +560,26 @@ Com o celular ou computador na mesma rede, abra `http://IP-DO-APARELHO`. O IP ap
 | **Finance** | Lista de até 8 ativos (símbolo + legenda), com a cotação atual de cada um |
 | **Fotos** | Até 8 fotos para a tela Fotos (recorte feito no navegador) |
 | **Servidores (Beszel)** | Login somente leitura do Beszel e o link de cada sistema monitorado |
+| **Calendário** | Gato do fundo (na P4 também os pares de gatos) |
+| **Futebol** | Times favoritos (siglas da ESPN, separadas por vírgula) |
+| **Orientação da tela** (só P4) | De que lado fica o conector USB: à direita (padrão, rotação de 270°) ou à esquerda (90°). A placa reinicia ao salvar. Detalhes em [`docs/p4-display.md`](docs/p4-display.md). |
 
 Credenciais de Wi-Fi só são digitadas no próprio aparelho.
+
+- **Servidor em tarefa própria:** a página é atendida por uma tarefa dedicada no núcleo 0 (`webTask` em `core/web_config.cpp`), não pelo laço da interface. Um envio de foto não congela mais a tela. O que um *handler* muda no estado da interface passa pelo `UiLock` (`core/app_core.h`).
+- **Endereços depois de salvar:** cada formulário responde com um redirecionamento para `/` (padrão Post/Redirect/Get), e o aviso ("Gato do calendário salvo.") aparece uma vez na página principal. O endereço `/save-...` nunca fica na barra, então F5 só recarrega a página. Regras em `shared/src/services/web_nav.*`:
+
+  | Situação | Resposta |
+  |---|---|
+  | Formulário salvo | `303` para `/`, com o aviso (vale 30 s e aparece uma vez) |
+  | Endereço que não existe, como `/save-calendar` aberto de novo | com sessão: página principal; sem sessão: login, e depois a página principal |
+  | Página válida sem sessão (`/log`, `/photos`) | login, e depois volta para ela (`?next=`) |
+  | Formulário enviado com a sessão vencida | login, e depois a página principal; o que foi digitado se perde |
+  | Chamada do JavaScript das Fotos sem sessão | `401`, e a própria página mostra o erro |
+  | Arquivos que o navegador pede sozinho (`favicon.ico`...) | `404` simples |
+
+  As páginas de "Salvo. Reiniciando a placa..." (idioma e, na P4, orientação) também trocam o endereço para `/` na hora, para que F5 não reenvie o formulário.
+- **Espaçamento (só P4):** a P4 acrescenta ao CSS da página mais espaço entre títulos, descrições, campos e botões (`settingsPage()` em `core/web_config.cpp`). A S3 fica igual para economizar flash.
 
 **Versão gravada:** o primeiro cartão da página mostra a **versão** e o **horário do build** do firmware que está na placa, como em "Sobre" de um aplicativo:
 
@@ -567,6 +594,9 @@ Gravado (build): 16/11/2026, 21:31:04
 
 ### Regras gerais de rede
 As URLs exatas de cada tela estão nos blocos **APIs consultadas** acima; `{lat}`/`{lon}` são as coordenadas configuradas em Ajustes. Nenhuma dessas APIs exige chave ou cadastro. Só a tela ativa faz chamadas de API, em uma tarefa de rede dedicada (núcleo 0) que nunca mexe na interface. Ao trocar de tela, pedidos pendentes da tela anterior são descartados e conexões keep-alive são fechadas. O Wi-Fi é verificado a cada minuto, com reconexão automática.
+
+- **Esperas e watchdog:** a tarefa de rede e o servidor web rodam na prioridade da tarefa ociosa (`NET_TASK_PRIORITY`). No meio de uma resposta, o download desiste depois de 3 s sem dados (`HttpStallGuard`). Sem isso, um servidor lento prendia o núcleo 0 e a placa reiniciava. Leia [`docs/rede-e-watchdog.md`](docs/rede-e-watchdog.md) antes de mexer em HTTP ou em tarefas do núcleo 0.
+- **gzip só na P4:** as respostas chegam compactadas (o JSON fica 5 a 10× menor) e são descompactadas pelo decodificador da ROM. A S3 pede sem compressão.
 
 ---
 
@@ -913,7 +943,22 @@ Os testes ficam em `shared/test/` (código compartilhado entre as placas).
 | `shared/test/test_native_text/` | Troca de caracteres que as fontes não têm (travessão, aspas curvas, emoji). | 5 |
 | `shared/test/test_native_sky/` | Órbitas do Céu: leitura dos formatos TLE (com um TLE público da ISS) e CSV (lançamentos novos, catálogo de 6 dígitos) e o SGP4 colocando os satélites em órbita baixa. | 8 |
 | `shared/test/test_native_i18n/` | Português como padrão, inglês quando escolhido, nomes de dias e meses e textos do clima nos dois idiomas. | 6 |
+| `shared/test/test_native_f1/` | Janela do resultado da F1 (o resultado fica até 23h59 do dia da corrida). | 5 |
+| `shared/test/test_native_holidays/` | Leitura dos feriados (BrasilAPI) e regras do cache; gato do Calendário (nomes, valores do formulário, ordem da lista com e sem os pares, sorteio sem repetir, par numa placa sem a arte). | 10 |
+| `shared/test/test_native_gzip/` | Envelope gzip das respostas da P4: membro simples, campos opcionais pulados, JSON sem compressão recusado, resposta truncada e tamanho acima do limite (vetores gerados em Python). | 5 |
+| `shared/test/test_native_http_limits/` | Esperas abaixo do watchdog: limite de 3 s no meio da resposta, o `HttpStallGuard` (continua com bytes chegando devagar, para depois de 3 s sem nada, sobrevive à volta do `millis()`) e as tarefas de rede na prioridade da ociosa. | 8 |
+| `shared/test/test_native_web/` | Navegação da página web: login com volta para a página, formulário com a sessão vencida, 401 para o JavaScript, endereço inexistente com e sem sessão, 404 para `favicon.ico`, aviso de "salvo" mostrado uma vez, que vence em 30 s e é cortado com segurança. | 8 |
 | `shared/test/test_native_garden/` | Regras do Jardim: florescer depois dos dias da espécie, planta esquecida secando, placa desligada contando no máximo um dia de sede, calor secando mais rápido e chuva regando, cacto apodrecendo com água demais, replantio mantendo o álbum, sede (abaixo de 25%) e a comemoração de fase uma vez só. | 9 |
+
+A P4 tem a própria suíte, para o código que só existe nela:
+
+```sh
+./tools/firmware.sh p4 pio test -e native
+```
+
+| Suíte (pasta) | O que verifica | Testes |
+|---|---|---|
+| `esp32-p4/test/test_native_p4/` | Rotação das faixas da tela (270° e 90°) contra uma referência, inclusive altura ímpar e destino desalinhado; 90° igual a 270° girado 180°; alinhamento das faixas ao cache; e a proteção da troca de quadro (`FrameSwapGuard`: redesenho completo depois de um vsync perdido, reinício depois de 20 seguidos). | 13 |
 
 **Como isso funciona:** o ambiente `[env:native]` do `platformio.ini` compila só os arquivos `.cpp` puros (sem `Arduino.h` nem LVGL) com o compilador do computador (`g++`/`clang`). Por isso essas funções ficam em arquivos próprios, como `servers_retry.cpp` e `finance_symbols.cpp`, e o resto do app só as chama.
 
@@ -970,7 +1015,7 @@ Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções 
 | `src/core/board.cpp` | contrato da placa (dpi 294, todos os recursos marcados) |
 | `src/core/display_dsi.cpp` + `display_rotate`, `display_fb_sync`, `display_perf`, `touch_gt911` | painel HX8394 (DSI) em paisagem com rotação por software, dois framebuffers sincronizados pelo PPA, touch GT911 e medição opcional. Detalhes, números e o que não funcionou: [`docs/p4-display.md`](docs/p4-display.md) |
 | `src/core/ui_kit.cpp` | o kit da S3 com tamanhos em `dp()` |
-| `src/core/board_web.cpp` | card "Placa" na página web (resolução, recursos) |
+| `src/core/board_web.cpp` | cards "Placa" (resolução, recursos) e "Orientação da tela" (USB à direita ou à esquerda) na página web |
 | `src/modules/home/home_screen.cpp` | tela inicial de teste: placa, versão, Wi-Fi e IP |
 | `src/modules/flight_radar/flight_radar.cpp` | API do radar provisória (até a tela do radar ser portada) |
 

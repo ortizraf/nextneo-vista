@@ -1,6 +1,8 @@
 // Settings web page (http://nextneovista.local) and its server. The page is the header
 // card + the board's card (kBoardWeb, defined by each board) + one card per WebSection
-// (each module adds its own: core/web_ui.h); the log page and the login stay here. Runs on the Arduino loop thread.
+// (each module adds its own: core/web_ui.h); the log page and the login stay here. Runs on its own task (webTask, below).
+#include "services/http_limits.h"
+#include "services/web_nav.h"
 #include "core/build_info.h"
 #include "core/board.h"
 #include <Arduino.h>
@@ -52,7 +54,7 @@ static void languageRoutes(WebServer &) {
     const int lang = configServer.arg("lang").toInt();
     if (lang >= 0 && lang < LANG_COUNT) prefs.putUChar("lang", (uint8_t)lang);
     configServer.send(200, "text/html; charset=utf-8",
-      String("<meta http-equiv=refresh content='8;url=/'><body style='font-family:sans-serif;background:#0c1728;color:#fff;padding:30px'>") +
+      String("<meta http-equiv=refresh content='8;url=/'><script>history.replaceState(null,'','/')</script><body style='font-family:sans-serif;background:#0c1728;color:#fff;padding:30px'>") +
       (lang == LANG_EN ? "Saved. Restarting the board..." : "Salvo. Reiniciando a placa...") + "</body>");
     delay(400);
     ESP.restart();
@@ -120,6 +122,10 @@ button.sec{background:#ffffff1a;color:#edf4ff}small{display:block;margin-top:12p
     strftime(utc, sizeof utc, "%d/%m/%Y %H:%M UTC", &tmv);
     page.replace("%BUILDUTC%", utc);
   }
+#if CONFIG_IDF_TARGET_ESP32P4
+  // P4 only (the S3 flash is nearly full): more room between titles, texts and fields.
+  page.replace("</style>", "h1{margin-bottom:6px}h2{margin:0 0 8px}.muted{line-height:1.5}h2+.muted{margin-bottom:14px}.status{margin-top:16px}small{margin-top:14px;line-height:1.6}button{margin-top:18px}.asset{gap:10px;margin-top:12px}.chips{gap:8px;margin-top:14px}.btnlink+.btnlink{margin-top:10px}.label.row{margin-top:18px}</style>");
+#endif
   for (const WebSection *s : kSections) s->card(page);
   // Horário do build no fuso do navegador (o texto em UTC fica se o JS não rodar)
   page += "<script>document.querySelectorAll('.bt').forEach(function(e){e.textContent="
@@ -127,8 +133,23 @@ button.sec{background:#ffffff1a;color:#edf4ff}small{display:block;margin-top:12p
   return page;
 }
 
+// Answer to a form: Post/Redirect/Get (web_nav.h). The notice waits in gNotice and the
+// browser lands on "/", so F5 or reopening the address never hits /save-... again.
+static WebNotice gNotice;
 void webSendSettings(WebServer &server, const String &notice) {
-  server.send(200, "text/html; charset=utf-8", settingsPage(notice));
+  if (server.method() != HTTP_GET) {
+    gNotice.set(notice.c_str(), millis());
+    server.sendHeader("Location", "/");
+    server.send(303, "text/plain", "");
+    return;
+  }
+  String shown = notice;
+  if (shown.isEmpty()) {
+    char pending[320];
+    if (gNotice.take(millis(), pending, sizeof pending)) shown = pending;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "text/html; charset=utf-8", settingsPage(shown));
 }
 
 // ---------------------------------------------------------------- log page
@@ -240,7 +261,13 @@ static void startConfigServer() {
     configServer.send(302, "text/plain", "");
   });
   for (const WebSection *s : kSections) s->routes(configServer);
-  configServer.onNotFound([]() { configServer.send(404, "text/plain; charset=utf-8", T("Não encontrado", "Not found")); });
+  // Unknown address (e.g. /save-... reopened with GET): login or the main page (web_nav.h).
+  configServer.onNotFound([]() {
+    const WebMissing action = webMissingAction(webAuthCheck(configServer), configServer.uri().c_str());
+    if (action == WebMissing::NOT_FOUND) { configServer.send(404, "text/plain; charset=utf-8", T("Não encontrado", "Not found")); return; }
+    configServer.sendHeader("Location", action == WebMissing::TO_HOME ? "/" : "/login");
+    configServer.send(303, "text/plain", "");
+  });
   configServer.begin();
   configServerStarted = true;
   // mDNS was started in setup() (before Wi-Fi). Here the IP exists: make sure the Wi-Fi
@@ -287,5 +314,5 @@ static void webTask(void *) {
 }
 
 void webConfigBegin() {
-  xTaskCreatePinnedToCore(webTask, "web", WEB_STACK, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(webTask, "web", WEB_STACK, nullptr, NET_TASK_PRIORITY, nullptr, 0);   // http_limits.h
 }

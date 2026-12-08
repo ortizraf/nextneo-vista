@@ -27,7 +27,7 @@ static void boardRoutes(WebServer &server) {
   server.on("/save-orientation", HTTP_POST, [&server]() { WEB_REQUIRE_LOGIN(server)
     prefs.putUChar("panelRot", server.arg("rot").toInt() == 1 ? 1 : 0);
     server.send(200, "text/html; charset=utf-8",
-      String("<meta http-equiv=refresh content='8;url=/'><body style='font-family:sans-serif;background:#0c1728;color:#fff;padding:30px'>") +
+      String("<meta http-equiv=refresh content='8;url=/'><script>history.replaceState(null,'','/')</script><body style='font-family:sans-serif;background:#0c1728;color:#fff;padding:30px'>") +
       T("Salvo. Reiniciando a placa...", "Saved. Restarting the board...") + "</body>");
     delay(400);
     ESP.restart();
