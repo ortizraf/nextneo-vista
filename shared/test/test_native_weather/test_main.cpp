@@ -2,6 +2,7 @@
 #include <unity.h>
 #include "modules/weather/weather_codes.h"
 #include "modules/weather/weather_hours.h"
+#include "modules/weather/sky_pick.h"
 
 void setUp() {}
 void tearDown() {}
@@ -70,6 +71,57 @@ static void test_first_hour_is_the_current_one() {
   TEST_ASSERT_EQUAL_INT(0, wxFirstHourIndex(t, nullptr));
 }
 
+// ---- fundo do céu (sky_pick.h): matriz limpo / ~20 % / ~50 % / 100 % por período
+static const float DAY = 40, DAWN = 3, DUSK = -3, NIGHT = -20;
+
+static void test_sky_cloud_matrix() {
+  const int day[4] = {SKY_DAY_CLEAR, SKY_DAY_MOSTLY, SKY_DAY_PARTLY, SKY_OVERCAST_DAY};
+  const int night[4] = {SKY_NIGHT_CLEAR, SKY_NIGHT_MOSTLY, SKY_NIGHT_PARTLY, SKY_NIGHT_OVERCAST};
+  const int dawn[4] = {SKY_DAWN, SKY_DAWN, SKY_TWILIGHT_CLOUDY, SKY_TWILIGHT_OVERCAST};
+  const int dusk[4] = {SKY_DUSK, SKY_DUSK, SKY_TWILIGHT_CLOUDY, SKY_TWILIGHT_OVERCAST};
+  for (int c = 0; c < 4; ++c) {
+    TEST_ASSERT_EQUAL_INT(day[c], skyFor(DAY, c));
+    TEST_ASSERT_EQUAL_INT(night[c], skyFor(NIGHT, c));
+    TEST_ASSERT_EQUAL_INT(dawn[c], skyFor(DAWN, c));
+    TEST_ASSERT_EQUAL_INT(dusk[c], skyFor(DUSK, c));
+  }
+}
+
+static void test_sky_period_limits() {
+  TEST_ASSERT_EQUAL_INT(SKY_DAY_CLEAR, skyFor(6.0f, 0));       // +6 graus: já é dia
+  TEST_ASSERT_EQUAL_INT(SKY_DAWN, skyFor(5.9f, 0));
+  TEST_ASSERT_EQUAL_INT(SKY_DAWN, skyFor(0.0f, 0));
+  TEST_ASSERT_EQUAL_INT(SKY_DUSK, skyFor(-0.1f, 0));
+  TEST_ASSERT_EQUAL_INT(SKY_DUSK, skyFor(-6.0f, 0));
+  TEST_ASSERT_EQUAL_INT(SKY_NIGHT_CLEAR, skyFor(-6.1f, 0));
+}
+
+static void test_sky_rain_fog_storm() {
+  const int light[] = {51, 53, 55, 56, 57, 61, 80};             // garoa, chuva fraca, pancadas fracas
+  for (int c : light) TEST_ASSERT_EQUAL_INT(SKY_DRIZZLE, skyFor(DAY, c));
+  const int heavy[] = {63, 65, 66, 67, 81, 82};
+  for (int c : heavy) TEST_ASSERT_EQUAL_INT(SKY_RAIN, skyFor(DAY, c));
+  TEST_ASSERT_EQUAL_INT(SKY_DRIZZLE, skyFor(DAWN, 51));         // ao entardecer: foto do dia + véu
+  TEST_ASSERT_EQUAL_INT(SKY_NIGHT_OVERCAST, skyFor(NIGHT, 51));
+  TEST_ASSERT_EQUAL_INT(SKY_NIGHT_OVERCAST, skyFor(NIGHT, 65));
+  TEST_ASSERT_EQUAL_INT(SKY_FOG, skyFor(DAY, 45));
+  TEST_ASSERT_EQUAL_INT(SKY_NIGHT_OVERCAST, skyFor(NIGHT, 48));
+  for (int c : {95, 96, 99}) { TEST_ASSERT_EQUAL_INT(SKY_STORM, skyFor(DAY, c)); TEST_ASSERT_EQUAL_INT(SKY_STORM, skyFor(NIGHT, c)); }
+  TEST_ASSERT_EQUAL_INT(SKY_OVERCAST_DAY, skyFor(DAY, 73));      // neve: nublado
+}
+
+static void test_sky_twilight_veil_only_on_grey_day_photos() {
+  for (int id : {SKY_OVERCAST_DAY, SKY_RAIN, SKY_FOG, SKY_DRIZZLE}) TEST_ASSERT_TRUE(skyGetsTwilightVeil(id));
+  for (int id : {SKY_DAY_CLEAR, SKY_DAY_MOSTLY, SKY_DAWN, SKY_TWILIGHT_CLOUDY, SKY_TWILIGHT_OVERCAST, SKY_STORM, SKY_NIGHT_CLEAR})
+    TEST_ASSERT_FALSE(skyGetsTwilightVeil(id));
+  for (float a : {-30.0f, -6.0f, -1.0f, 3.0f, 30.0f})
+    for (int c : {0, 1, 2, 3, 45, 51, 61, 65, 73, 80, 95}) {
+      const int id = skyFor(a, c);
+      TEST_ASSERT_TRUE(id >= 0 && id < SKY_COUNT);
+    }
+  static_assert(SKY_COUNT == 16, "tools/sky_art.py gera 16 céus (NAMES + EXTRA) nesta ordem");
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_clear_sky_depends_on_day_or_night);
@@ -80,5 +132,9 @@ int main() {
   RUN_TEST(test_tab_shows_next_hours_one_by_one);
   RUN_TEST(test_clock_keeps_every_three_hours);
   RUN_TEST(test_first_hour_is_the_current_one);
+  RUN_TEST(test_sky_cloud_matrix);
+  RUN_TEST(test_sky_period_limits);
+  RUN_TEST(test_sky_rain_fog_storm);
+  RUN_TEST(test_sky_twilight_veil_only_on_grey_day_photos);
   return UNITY_END();
 }

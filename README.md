@@ -425,6 +425,20 @@ POST https://overpass-api.de/api/interpreter   (pistas do aeroporto; ver Aeropor
 ### Relógio ("Céu vivo")
 Relógio grande sobre um céu animado que muda com a hora do dia e o clima (chuva, raios, neblina, estrelas). Usa os mesmos dados do Clima, pedidos só enquanto esta tela está aberta. Tocar alterna para um modo preto minimalista.
 
+**Fotos do céu** (fundo do Relógio e do Clima): 16 nas duas placas, cada uma no seu tamanho (P4 1280×720; S3 480×320, com as montanhas do S3). A escolha usa o código WMO do Open-Meteo e a altura do sol: dia acima de +6°, nascer/pôr do sol entre −6° e +6°, noite abaixo de −6°. Os códigos 0/1/2/3 formam a matriz de nuvens:
+
+| | limpo (0) | ~20 % (1) | ~50 % (2) | 100 % (3, neve) |
+|---|---|---|---|---|
+| dia | Dia limpo | Dia quase limpo | Dia parcialmente nublado | Nublado |
+| nascer/pôr do sol | Amanhecer (0° a +6°) / Crepúsculo (−6° a 0°) | Amanhecer / Crepúsculo | Pôr do sol com nuvens | Pôr do sol nublado |
+| noite | Noite limpa | Noite quase limpa | Noite parcialmente nublada | Noite nublada |
+
+- **Garoa / chuva fraca** (51–57, 61, 80) e **Chuva** (63, 65–67, 81, 82) de dia; à noite, chuva e garoa usam "Noite nublada".
+- **Neblina** (45, 48) de dia; à noite, "Noite nublada". **Tempestade** (95–99) a qualquer hora.
+- Nublado, garoa, chuva e neblina não têm versão de entardecer: perto do pôr do sol (de +8° a −6,5°) ganham um véu âmbar/azul por cima.
+- Regras: `shared/src/modules/weather/sky_pick.*` (testadas). Imagens: `tools/sky_art.py` com `--keep`, que mantém os bytes das fotos já existentes e gera só as que faltam. Folhas com cada foto e sua regra: [`docs/ceus/ceus_p4.jpg`](docs/ceus/ceus_p4.jpg) e [`docs/ceus/ceus_s3.jpg`](docs/ceus/ceus_s3.jpg).
+- Tamanho: as 16 fotos somam ~1 MB na P4 e ~193 KB no S3 (o S3 ficou com 95,9 % do flash).
+
 **APIs consultadas** (só enquanto esta tela está aberta):
 
 ```text
@@ -938,7 +952,7 @@ Os testes ficam em `shared/test/` (código compartilhado entre as placas).
 
 | Suíte (pasta) | O que verifica | Testes |
 |---|---|---|
-| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo. | 8 |
+| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo; foto do céu por nuvens e altura do sol (matriz, limites, chuva/neblina/tempestade, véu). | 12 |
 | `shared/test/test_native_finance/` | Símbolos da Yahoo (`" petr4.sa "` → `PETR4.SA`), nomes curtos (`USDBRL=X` → `USD/BRL`) e moedas (`BRL` → `R$`). | 4 |
 | `shared/test/test_native_servers/` | Link do Beszel (URL + ID) e a regra de "servidor fora do ar não atrasa o outro": servidores saudáveis primeiro, o que falhou só a cada 60 s, inclusive quando o relógio interno dá a volta (~49 dias). | 10 |
 | `shared/test/test_native_radar/` | Distância entre coordenadas, filtro dos aviões mais próximos, projeção na tela e leitura do JSON do ADSB.lol. | 6 |
