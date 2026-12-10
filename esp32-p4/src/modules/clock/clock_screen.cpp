@@ -595,8 +595,13 @@ static void clockRender() {
   const bool have = wx.haveWeather;
   const int code = wx.code, rain = wx.dayRain[0], hcount = wx.hourCount;
   const float temp = wx.temp, tmax = wx.tmax[0], tmin = wx.tmin[0];
-  char hl[HOURS][6]; float ht[HOURS]; int hc[HOURS]; bool hd[HOURS];
-  for (int i = 0; i < HOURS; ++i) { memcpy(hl[i], wx.hourLabel[i], 6); ht[i] = wx.hourTemp[i]; hc[i] = wx.hourCode[i]; hd[i] = wx.hourIsDay[i]; }
+  char hl[HOURS][6]; float ht[HOURS]; int hc[HOURS]; bool hd[HOURS], hok[HOURS];
+  for (int i = 0; i < HOURS; ++i) {                     // every 3 hours (weather_hours.h): 12 h in 5 columns
+    const int k = wxHourSlot(i, WX_CLOCK_STEP, hcount);
+    hok[i] = k >= 0;
+    const int s = hok[i] ? k : 0;
+    memcpy(hl[i], wx.hourLabel[s], 6); ht[i] = wx.hourTemp[s]; hc[i] = wx.hourCode[s]; hd[i] = wx.hourIsDay[s];
+  }
   const bool liveDay = wx.isDay;
   const uint32_t wv = wx.weatherVersion;
   xSemaphoreGive(wxMtx);
@@ -636,7 +641,7 @@ static void clockRender() {
   show(chev, have && hcount > 0);
   if (!have) return;                                          // hours only with fresh data
   for (int i = 0; i < HOURS; ++i) {
-    const bool ok = i < hcount;
+    const bool ok = hok[i];
     show(hourCol[i], ok);
     if (!ok) continue;
     setLabelIfChanged(hourLbl[i], i == 0 ? T("Agora", "Now") : hl[i]);

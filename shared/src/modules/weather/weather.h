@@ -2,6 +2,7 @@
 // Weather module: Open-Meteo forecast (network task) and WMO code helpers.
 #include <Arduino.h>
 #include "core/app_core.h"
+#include "modules/weather/weather_hours.h"
 
 // Forecast published by the network task (weatherFetch) for the Weather and Clock
 // screens. Always read/written under mtx.
@@ -10,13 +11,15 @@ struct WeatherData {
   String cityName = "São Paulo";
   float temp = 0;
   int code = 0;
+  // Next WX_HOURS hours, one per hour; [0] = now. Each screen picks its own step
+  // (weather_hours.h): the Weather tab hour by hour, the Clock card every 3 h.
   int hourCount = 0;
-  char hourLabel[8][6] = {{0}};
-  float hourTemp[8] = {0};
-  int hourCode[8] = {0};
+  char hourLabel[WX_HOURS][6] = {{0}};
+  float hourTemp[WX_HOURS] = {0};
+  int hourCode[WX_HOURS] = {0};
   bool isDay = true;                  // Open-Meteo is_day for "now"
-  bool hourIsDay[8] = {true, true, true, true, true, true, true, true};
-  int hourRain[8] = {0};
+  bool hourIsDay[WX_HOURS] = {};     // filled by weatherFetch (hourCount entries)
+  int hourRain[WX_HOURS] = {0};
   int humidity = 0;
   float wind = 0;
   float feels = 0;                    // apparent temperature

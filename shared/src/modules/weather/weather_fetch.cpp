@@ -141,15 +141,9 @@ bool weatherFetch() {
   JsonArray times = hourlyTimes;
   JsonArray hourlyTemp = hourlyTemps;
   JsonArray hourlyCode = hourlyCodes;
-  String currentHour = String(doc["current"]["time"] | "");
-  currentHour = currentHour.substring(0, 13);
-  int first = 0;
-  for (size_t i = 0; i < times.size(); i++) {
-    String candidate = String(times[i] | "");
-    if (candidate.startsWith(currentHour)) { first = i; break; }
-  }
-  for (int j = 0; j < 8; j++) {
-    int i = first + j * 3;
+  const int first = wxFirstHourIndex(times, doc["current"]["time"] | "");
+  for (int j = 0; j < WX_HOURS; j++) {                 // hour by hour (weather_hours.h)
+    int i = first + j;
     if (i >= (int)times.size()) break;
     String hour = String(times[i] | "");
     if (hour.length() >= 13) {

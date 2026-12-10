@@ -382,6 +382,21 @@ static lv_obj_t *rainRow(lv_obj_t *card, int y, lv_obj_t **label) {
 // Hourly view (P4 only): 8 full-width columns over one panel, a smooth temperature
 // curve with the value over each point, and rain-chance bars along the bottom.
 static lv_obj_t *hourLine, *hourDot[8], *hourBar[8];
+// Bars, dots and lines made from plain lv_obj: drop the theme padding and scrolling. In a
+// small object the padding leaves a negative content area and LVGL draws scrollbars in it.
+static void plainDeco(lv_obj_t *o) {
+  lv_obj_set_style_pad_all(o, 0, 0);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_OFF);
+}
+// Before the first forecast the hour panel and the day strip stay hidden behind a
+// message: their dots, bars and labels have no position yet (they piled up in a corner).
+static lv_obj_t *hoursPanel, *hoursWait, *daysStrip, *daysWait;
+static lv_obj_t *waitLabel(lv_obj_t *t) {
+  lv_obj_t *l = makeLabel(t, T("Carregando previsão...", "Loading forecast..."), fontP4(u(20)), 0xAFC0D6);
+  lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+  return l;
+}
 static lv_point_precise_t hourPts[8 * 8];
 static const int HP_W = SCR_W - 2 * u(14), HP_H = SCR_H - u(42) - u(40) - u(10), HP_COL = HP_W / 8;
 static const int HC_TOP = u(98), HC_BOT = u(160);        // curve band
@@ -394,10 +409,12 @@ static void build_hours(lv_obj_t *t) {
   lv_obj_set_style_pad_all(t, 0, 0);                    // panel geometry is absolute
   lv_obj_t *title = makeLabel(t, T("Previsão por hora", "Hourly forecast"), fontP4(u(20)), 0xEAF2FF);
   lv_obj_set_pos(title, u(82), u(8));
-  lv_obj_t *every = makeLabel(t, T("a cada 3 h", "every 3 h"), fontP4(u(14)), 0x8FA6C2);
+  lv_obj_t *every = makeLabel(t, T("de hora em hora", "hour by hour"), fontP4(u(14)), 0x8FA6C2);
   lv_obj_align(every, LV_ALIGN_TOP_RIGHT, -u(16), u(13));
 
-  lv_obj_t *panel = lv_obj_create(t);
+  lv_obj_t *panel = hoursPanel = lv_obj_create(t);
+  lv_obj_set_hidden(panel, true);                       // shown with the first forecast
+  hoursWait = waitLabel(t);
   lv_obj_set_size(panel, HP_W, HP_H);
   lv_obj_set_pos(panel, u(14), u(40));
   lv_obj_set_style_bg_color(panel, lv_color_hex(0x16233A), 0);
@@ -416,6 +433,7 @@ static void build_hours(lv_obj_t *t) {
   lv_obj_set_style_radius(hl, u(10), 0);
   lv_obj_set_style_border_width(hl, 0, 0);
   lv_obj_set_clickable(hl, false);
+  plainDeco(hl);
   // Rain baseline.
   lv_obj_t *base = lv_obj_create(panel);
   lv_obj_set_size(base, HP_W - u(24), 2);
@@ -423,6 +441,7 @@ static void build_hours(lv_obj_t *t) {
   lv_obj_set_style_bg_color(base, lv_color_hex(0x7FB6E8), 0);
   lv_obj_set_style_bg_opa(base, LV_OPA_30, 0);
   lv_obj_set_style_border_width(base, 0, 0);
+  plainDeco(base);
 
   hourLine = lv_line_create(panel);
   lv_obj_set_style_line_width(hourLine, u(2), 0);
@@ -452,6 +471,7 @@ static void build_hours(lv_obj_t *t) {
     lv_obj_set_style_radius(hourBar[i], u(3), 0);
     lv_obj_set_style_border_width(hourBar[i], 0, 0);
     lv_obj_set_clickable(hourBar[i], false);
+    plainDeco(hourBar[i]);                     // the theme padding drew two scrollbars inside the bar
     hourRain[i] = makeLabel(col, "", fontP4(u(12)), RAIN_COLOR);
     lv_obj_align(hourRain[i], LV_ALIGN_TOP_MID, 0, HB_BOT + u(4));
     hourDot[i] = lv_obj_create(panel);
@@ -461,6 +481,7 @@ static void build_hours(lv_obj_t *t) {
     lv_obj_set_style_border_width(hourDot[i], u(2), 0);
     lv_obj_set_style_border_color(hourDot[i], lv_color_hex(0xFFD27A), 0);
     lv_obj_set_clickable(hourDot[i], false);
+    plainDeco(hourDot[i]);
   }
 }
 
@@ -507,7 +528,9 @@ static void build_days(lv_obj_t *t) {
   lv_obj_set_scrollable(t, false);
   lv_obj_t *title = makeLabel(t, T("Próximos 7 dias", "Next 7 days"), fontP4(u(20)), 0xEAF2FF);
   lv_obj_set_pos(title, u(82), u(8));
-  lv_obj_t *strip = lv_obj_create(t);
+  lv_obj_t *strip = daysStrip = lv_obj_create(t);
+  lv_obj_set_hidden(strip, true);                       // shown with the first forecast
+  daysWait = waitLabel(t);
   lv_obj_set_size(strip, SCR_W - 2 * u(14), u(226));   // full 1280 px width
   lv_obj_set_pos(strip, u(14), u(40));
   styleForecastStrip(strip);
@@ -538,6 +561,7 @@ static void build_days(lv_obj_t *t) {
     lv_obj_set_style_bg_opa(fcBarFill[i], LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_dir(fcBarFill[i], LV_GRAD_DIR_HOR, 0);
     lv_obj_set_clickable(fcBarFill[i], false);
+    plainDeco(fcBarFill[i]);
     rainRow(card, u(162), &fcRain[i]);
   }
 }
@@ -639,7 +663,7 @@ static void updateWeatherScreen() {
   wind = wx.wind;
   feels = wx.feels;
   uv = wx.uv;
-  hourCount = wx.hourCount;
+  hourCount = min(wx.hourCount, WX_TAB_HOURS);         // next 8 hours, hour by hour (the first 8 slots)
   memcpy(hours, wx.hourLabel, sizeof hours);
   memcpy(htemp, wx.hourTemp, sizeof htemp);
   memcpy(hcode, wx.hourCode, sizeof hcode);
@@ -658,6 +682,12 @@ static void updateWeatherScreen() {
   renderedWeatherVersion = version;
   renderedWifiState = up;
   setLabelIfChanged(lblCity, city.c_str());
+  lv_obj_set_hidden(hoursPanel, !have); lv_obj_set_hidden(daysStrip, !have);
+  lv_obj_set_hidden(hoursWait, have); lv_obj_set_hidden(daysWait, have);
+  if (!have) {
+    const char *msg = up ? T("Carregando previsão...", "Loading forecast...") : T("Configure o Wi-Fi em Ajustes", "Set up Wi-Fi in Settings");
+    setLabelIfChanged(hoursWait, msg); setLabelIfChanged(daysWait, msg);
+  }
   if (have) {
     lv_label_set_text_fmt(lblTemp, "%.0f°C", temp);
     lv_label_set_text(lblCond, weatherText(code, !isDay));

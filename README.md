@@ -344,7 +344,9 @@ Imagens tiradas da própria placa (480×320). A tela **Fotos** fica de fora porq
 ### Clima
 Dados do Open-Meteo (sem chave), com abas **Agora / Horas / Dias**. Atualiza a cada 10 min enquanto a tela está aberta. Em erro, tenta de novo em 1 min. Respostas inválidas não apagam a última previsão válida.
 
-- A temperatura grande, o card **Agora** da lista de horas e o Relógio usam o mesmo valor (`current.temperature_2m`). Os demais cards de horas são previsões de 3 em 3 horas.
+- A temperatura grande, o card **Agora** da lista de horas e o Relógio usam o mesmo valor (`current.temperature_2m`).
+- **Por hora:** a placa guarda as próximas 24 horas, de hora em hora. A aba **Horas** mostra as próximas 8 horas, uma a uma, nas duas placas; o cartão do Relógio continua de 3 em 3 horas (5 colunas = 12 h). Qual hora vai em cada coluna: `shared/src/modules/weather/weather_hours.*` (`WX_TAB_HOURS`, `WX_CLOCK_STEP`).
+- **Antes da primeira previsão (P4):** as abas Horas e Dias mostram "Carregando previsão..." (ou "Configure o Wi-Fi") no lugar do gráfico e dos cartões, que ainda não têm posição.
 - **Condição "Agora" conferida:** o `weather_code` atual do Open-Meteo vem do modelo e às vezes diz "garoa" com sol (segue a chance de chuva das próximas horas). Para garoa/chuva (51–67), a placa só mostra chuva se a cobertura de nuvens for ≥ 60 % **e** estiver chovendo ≥ 0,2 mm; senão mostra o céu pela cobertura (limpo / poucas nuvens / parcialmente nublado / nublado) e registra no log. Previsão por hora e por dia não é alterada.
 - O local vem do campo **Cidade** (nome ou `Nome @ lat,lon`). Veja a seção 0.7.
 
@@ -936,7 +938,7 @@ Os testes ficam em `shared/test/` (código compartilhado entre as placas).
 
 | Suíte (pasta) | O que verifica | Testes |
 |---|---|---|
-| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva. | 5 |
+| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo. | 8 |
 | `shared/test/test_native_finance/` | Símbolos da Yahoo (`" petr4.sa "` → `PETR4.SA`), nomes curtos (`USDBRL=X` → `USD/BRL`) e moedas (`BRL` → `R$`). | 4 |
 | `shared/test/test_native_servers/` | Link do Beszel (URL + ID) e a regra de "servidor fora do ar não atrasa o outro": servidores saudáveis primeiro, o que falhou só a cada 60 s, inclusive quando o relógio interno dá a volta (~49 dias). | 10 |
 | `shared/test/test_native_radar/` | Distância entre coordenadas, filtro dos aviões mais próximos, projeção na tela e leitura do JSON do ADSB.lol. | 6 |

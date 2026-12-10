@@ -375,7 +375,7 @@ static void build_hours(lv_obj_t *t) {
   lv_obj_set_scrollable(t, false);
   lv_obj_t *title = makeLabel(t, T("Previsão por hora", "Hourly forecast"), &lv_font_weather_20, 0xEAF2FF);
   lv_obj_set_pos(title, 82, 8);
-  lv_obj_t *every = makeLabel(t, T("a cada 3 h", "every 3 h"), &lv_font_weather_14, 0x8FA6C2);
+  lv_obj_t *every = makeLabel(t, T("de hora em hora", "hour by hour"), &lv_font_weather_14, 0x8FA6C2);
   lv_obj_align(every, LV_ALIGN_TOP_RIGHT, -16, 13);
 
   lv_obj_t *strip = lv_obj_create(t);
@@ -530,7 +530,7 @@ static void updateWeatherScreen() {
   wind = wx.wind;
   feels = wx.feels;
   uv = wx.uv;
-  hourCount = wx.hourCount;
+  hourCount = min(wx.hourCount, WX_TAB_HOURS);         // next 8 hours, hour by hour (the first 8 slots)
   memcpy(hours, wx.hourLabel, sizeof hours);
   memcpy(htemp, wx.hourTemp, sizeof htemp);
   memcpy(hcode, wx.hourCode, sizeof hcode);
