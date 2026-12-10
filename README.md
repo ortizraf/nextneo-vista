@@ -344,7 +344,9 @@ Imagens tiradas da própria placa (480×320). A tela **Fotos** fica de fora porq
 ### Clima
 Dados do Open-Meteo (sem chave), com abas **Agora / Horas / Dias**. Atualiza a cada 10 min enquanto a tela está aberta. Em erro, tenta de novo em 1 min. Respostas inválidas não apagam a última previsão válida.
 
-- A temperatura grande, o card **Agora** da lista de horas e o Relógio usam o mesmo valor (`current.temperature_2m`). Os demais cards de horas são previsões de 3 em 3 horas.
+- A temperatura grande, o card **Agora** da lista de horas e o Relógio usam o mesmo valor (`current.temperature_2m`).
+- **Por hora:** a placa guarda as próximas 24 horas, de hora em hora. A aba **Horas** mostra as próximas 8 horas, uma a uma, nas duas placas; o cartão do Relógio continua de 3 em 3 horas (5 colunas = 12 h). Qual hora vai em cada coluna: `shared/src/modules/weather/weather_hours.*` (`WX_TAB_HOURS`, `WX_CLOCK_STEP`).
+- **Antes da primeira previsão (P4):** as abas Horas e Dias mostram "Carregando previsão..." (ou "Configure o Wi-Fi") no lugar do gráfico e dos cartões, que ainda não têm posição.
 - **Condição "Agora" conferida:** o `weather_code` atual do Open-Meteo vem do modelo e às vezes diz "garoa" com sol (segue a chance de chuva das próximas horas). Para garoa/chuva (51–67), a placa só mostra chuva se a cobertura de nuvens for ≥ 60 % **e** estiver chovendo ≥ 0,2 mm; senão mostra o céu pela cobertura (limpo / poucas nuvens / parcialmente nublado / nublado) e registra no log. Previsão por hora e por dia não é alterada.
 - O local vem do campo **Cidade** (nome ou `Nome @ lat,lon`). Veja a seção 0.7.
 
@@ -422,6 +424,20 @@ POST https://overpass-api.de/api/interpreter   (pistas do aeroporto; ver Aeropor
 
 ### Relógio ("Céu vivo")
 Relógio grande sobre um céu animado que muda com a hora do dia e o clima (chuva, raios, neblina, estrelas). Usa os mesmos dados do Clima, pedidos só enquanto esta tela está aberta. Tocar alterna para um modo preto minimalista.
+
+**Fotos do céu** (fundo do Relógio e do Clima): 16 nas duas placas, cada uma no seu tamanho (P4 1280×720; S3 480×320, com as montanhas do S3). A escolha usa o código WMO do Open-Meteo e a altura do sol: dia acima de +6°, nascer/pôr do sol entre −6° e +6°, noite abaixo de −6°. Os códigos 0/1/2/3 formam a matriz de nuvens:
+
+| | limpo (0) | ~20 % (1) | ~50 % (2) | 100 % (3, neve) |
+|---|---|---|---|---|
+| dia | Dia limpo | Dia quase limpo | Dia parcialmente nublado | Nublado |
+| nascer/pôr do sol | Amanhecer (0° a +6°) / Crepúsculo (−6° a 0°) | Amanhecer / Crepúsculo | Pôr do sol com nuvens | Pôr do sol nublado |
+| noite | Noite limpa | Noite quase limpa | Noite parcialmente nublada | Noite nublada |
+
+- **Garoa / chuva fraca** (51–57, 61, 80) e **Chuva** (63, 65–67, 81, 82) de dia; à noite, chuva e garoa usam "Noite nublada".
+- **Neblina** (45, 48) de dia; à noite, "Noite nublada". **Tempestade** (95–99) a qualquer hora.
+- Nublado, garoa, chuva e neblina não têm versão de entardecer: perto do pôr do sol (de +8° a −6,5°) ganham um véu âmbar/azul por cima.
+- Regras: `shared/src/modules/weather/sky_pick.*` (testadas). Imagens: `tools/sky_art.py` com `--keep`, que mantém os bytes das fotos já existentes e gera só as que faltam. Folhas com cada foto e sua regra: [`docs/ceus/ceus_p4.jpg`](docs/ceus/ceus_p4.jpg) e [`docs/ceus/ceus_s3.jpg`](docs/ceus/ceus_s3.jpg).
+- Tamanho: as 16 fotos somam ~1 MB na P4 e ~193 KB no S3 (o S3 ficou com 95,9 % do flash).
 
 **APIs consultadas** (só enquanto esta tela está aberta):
 
@@ -671,7 +687,7 @@ nextneo-vista/
 ├── docker/  tools/  docs/         # comuns: build via Docker, scripts, documentação
 ```
 
-**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceção conhecida: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL).
+**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceções conhecidas: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL); o enum `SkyId` fica em `shared/src/modules/weather/sky_pick.h` e é incluído pelo `sky_images.h` de cada placa, porque as duas placas têm os mesmos 16 céus na mesma ordem (só o tamanho muda).
 
 **Cada placa fornece** o contrato de `core/board.h`, as telas e a tabela `kScreenTable`, o kit de UI, `kBoardWeb` e a implementação de `flight_radar.cpp` (lista completa na seção 11.1).
 
@@ -770,6 +786,7 @@ O app tem **português (padrão)** e **inglês**: as 14 telas, o menu e a págin
 - Leitura do touch: escreva `B5 AB A5 5A 00 00 00 08` em 0x3B e leia 8 bytes. `b[1]` = toques, x = `(b[2]&0x0F)<<8 | b[3]`, y = `(b[4]&0x0F)<<8 | b[5]`.
 - O touch "pisca" enquanto o dedo está apoiado. Em botões, exija ~6 leituras vazias para considerar que o dedo saiu.
 - Teclado na tela: use 320 px de altura e fonte de 20 pt nas teclas.
+- Barras, pontos e linhas feitos com `lv_obj_create` precisam de padding 0 e rolagem desligada (`plainDeco()` no Clima da P4). Sem isso, num objeto menor que o padding do tema, o LVGL desenha barras de rolagem dentro dele. Detalhes em [`docs/p4-display.md`](docs/p4-display.md).
 
 ---
 
@@ -936,7 +953,7 @@ Os testes ficam em `shared/test/` (código compartilhado entre as placas).
 
 | Suíte (pasta) | O que verifica | Testes |
 |---|---|---|
-| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva. | 5 |
+| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo; foto do céu por nuvens e altura do sol (matriz, limites, chuva/neblina/tempestade, véu). | 12 |
 | `shared/test/test_native_finance/` | Símbolos da Yahoo (`" petr4.sa "` → `PETR4.SA`), nomes curtos (`USDBRL=X` → `USD/BRL`) e moedas (`BRL` → `R$`). | 4 |
 | `shared/test/test_native_servers/` | Link do Beszel (URL + ID) e a regra de "servidor fora do ar não atrasa o outro": servidores saudáveis primeiro, o que falhou só a cada 60 s, inclusive quando o relógio interno dá a volta (~49 dias). | 10 |
 | `shared/test/test_native_radar/` | Distância entre coordenadas, filtro dos aviões mais próximos, projeção na tela e leitura do JSON do ADSB.lol. | 6 |
@@ -1000,6 +1017,9 @@ Além disso, cada placa fornece:
 ### 11.2 ESP32-S3 3,5" (`esp32-s3/`): modo manutenção
 
 Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções de `shared/` automaticamente; mudanças de tela só quando necessário. Detalhes de hardware na seção 8.
+
+- **Flash no limite:** o app usa 95,8 % da partição (sobram ~138 KB, dez/2026). Melhorias novas vão para a P4; no S3 só o que for pedido. O maior arquivo é `modules/clock/sky_images.c` (16 céus, ~193 KB).
+- **Céus do S3:** gere com `python3 tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c`. O `--s3` copia as montanhas das fotos originais para os céus novos; o `--keep` não toca nas fotos que já existem. Para refazer uma só, acrescente `--redo <nome>`.
 
 ### 11.3 ESP32-P4 5" (`esp32-p4/`): esqueleto pronto
 

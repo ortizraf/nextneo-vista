@@ -6,7 +6,9 @@ ruído fractal (fBm), três camadas de montanhas e, à noite, estrelas. Tudo pro
 nada de fotos de terceiros. Gera JPEGs e um .c com o mesmo enum SkyId (sky_images.h).
 
   pip install numpy pillow
-  python3 tools/sky_art.py --size 1280x720 --out esp32-p4/src/modules/clock/sky_images.c
+  python3 tools/sky_art.py --size 1280x720 --keep --out esp32-p4/src/modules/clock/sky_images.c
+  python3 tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c
+  (--keep mantém os bytes dos céus que já estão no .c e só gera os que faltam)
   python3 tools/sky_art.py --size 1280x720 --preview /tmp/ceus.png   # folha para conferir
 """
 import argparse
@@ -18,6 +20,9 @@ from PIL import Image, ImageFilter
 
 NAMES = ["sky_day_clear", "sky_day_partly", "sky_overcast_day", "sky_rain", "sky_storm", "sky_fog",
          "sky_dawn", "sky_dusk", "sky_night_clear", "sky_night_partly", "sky_night_overcast"]
+# Matriz de nuvens (limpo / ~20 % / ~50 % / 100 %) para dia, noite e nascer/pôr do sol, mais a
+# garoa. Entram depois dos 11 originais, na mesma ordem do enum SkyId (shared/.../sky_pick.h).
+EXTRA = ["sky_day_mostly", "sky_night_mostly", "sky_twilight_cloudy", "sky_twilight_overcast", "sky_drizzle"]
 
 
 def fbm(w, h, seed, octaves=6, base=3.0, aspect=1.0):
@@ -230,6 +235,20 @@ def puffs(img, seed, cover, top, bottom, scale, lit, shade, opacity=1.0, sun=Non
     img[:] = img * (1 - a[..., None]) + col * a[..., None]
 
 
+def virga(img, seed, color, opacity, top=0.35):
+    """Light rain falling from the cloud base: soft, slightly slanted grey streaks that
+    fade out towards the horizon (drizzle)."""
+    h, w, _ = img.shape
+    n = fbm(w, h, seed, 3, 3, (w / h) * 3.5)                    # tall soft cells -> rain shafts
+    yy, xx = np.mgrid[0:h, 0:w]
+    n = n[yy, np.clip((xx + (yy * 0.12)).astype(int), 0, w - 1)]  # wind slant
+    n = blur(n, w * 0.006)
+    y = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    fade = np.clip((y - top) / 0.15, 0, 1) * np.clip((1.05 - y) / 0.45, 0, 1)
+    a = np.clip((n - 0.40) / 0.45, 0, 1) * fade * opacity
+    img[:] = img * (1 - a[..., None]) + np.array(color, np.float32) * a[..., None]
+
+
 def make(name, W, H):
     """No landscape: deep gradient sky, soft bloom and big lit clouds in depth layers
     (small flat far clouds near the horizon, large ones near the top)."""
@@ -281,6 +300,43 @@ def make(name, W, H):
         moon(img, mx, my, 11 * s, 80 * s)
         puffs(img, 14, 0.40, 0.05, 1.05, 1.1, (70, 82, 116), (16, 22, 42), 0.78, (mx, my), flat=3.0,
               soft=0.28, rim=(140, 152, 190), ambient=0.45)   # dark, soft, faint moonlit edges
+    elif name == "sky_day_mostly":                     # código 1: azul com poucas nuvens pequenas e esparsas
+        img = vgrad(H, W, [(0, (16, 82, 198)), (0.55, (56, 136, 228)), (1, (132, 188, 240))])
+        sun(img, sx, sy, 13 * s, halo=0.9)
+        puffs(img, 23, 0.30, 0.55, 1.05, 3.0, (248, 250, 255), (148, 172, 210), 0.85, (sx, sy), flat=3.5)
+        puffs(img, 24, 0.22, 0.05, 0.55, 2.6, (255, 255, 255), (150, 170, 206), 0.9, (sx, sy), flat=2.4, soft=0.14)
+    elif name == "sky_drizzle":                        # garoa / chuva fraca: cinza mais claro que a chuva, base enevoada
+        img = vgrad(H, W, [(0, (76, 86, 102)), (1, (138, 148, 162))])
+        puffs(img, 45, 0.7, -0.2, 1.2, 0.8, (136, 146, 160), (80, 88, 104), 0.7, None, flat=6.0, soft=0.5, ambient=0.6)
+        puffs(img, 46, 0.62, -0.2, 0.75, 1.5, (170, 178, 192), (66, 74, 90), 1.0, (W * 0.5, -H), flat=2.2, soft=0.22, ambient=0.35)
+        virga(img, 48, (104, 114, 130), 0.45, top=0.40)
+        puffs(img, 47, 0.9, 0.62, 1.3, 1.2, (164, 172, 184), (140, 148, 160), 0.45, None, flat=5.0, soft=0.7, ambient=0.7)
+    elif name == "sky_twilight_cloudy":                # nascer/pôr do sol com nuvens: nuvens grandes acesas por baixo
+        dx, dy = W * 0.58, H * 0.93
+        img = vgrad(H, W, [(0, (28, 36, 96)), (0.4, (118, 84, 148)), (0.75, (236, 132, 112)), (1, (255, 186, 120))])
+        sun(img, dx, dy, 17 * s, (255, 222, 170), halo=1.0)
+        puffs(img, 19, 0.50, -0.1, 0.82, 1.6, (255, 170, 130), (74, 48, 98), 0.95, (dx, dy), flat=2.6,
+              soft=0.16, rim=(255, 214, 160), ambient=0.30)
+        puffs(img, 27, 0.32, 0.45, 0.98, 2.6, (255, 196, 150), (130, 80, 120), 0.85, (dx, dy), flat=4.0, rim=(255, 226, 180))
+    elif name == "sky_twilight_overcast":              # teto quase todo coberto, acendido por baixo pelo sol
+        pad = W // 10; W2 = W + 2 * pad                 # wider canvas: puffs' light march wraps at the edges
+        dx, dy = pad + W * 0.40, H * 0.97
+        img = vgrad(H, W2, [(0, (40, 36, 62)), (0.5, (96, 70, 98)), (0.82, (222, 120, 92)), (1, (255, 178, 112))])
+        sun(img, dx, dy, 16 * s, (255, 214, 160), halo=0.9)
+        puffs(img, 56, 0.96, -0.2, 0.88, 1.0, (150, 98, 114), (58, 44, 68), 0.92, (dx, dy), flat=3.0,
+              soft=0.35, rim=(240, 160, 130), ambient=0.45)          # textured deck
+        puffs(img, 57, 0.70, -0.2, 0.86, 1.4, (240, 140, 104), (54, 42, 66), 1.0, (dx, dy), flat=2.6,
+              soft=0.22, rim=(255, 190, 140), ambient=0.30)          # lit cumulus
+        puffs(img, 59, 0.50, 0.45, 0.92, 2.2, (255, 164, 112), (120, 70, 92), 0.9, (dx, dy), flat=4.0,
+              soft=0.18, rim=(255, 210, 160), ambient=0.35)          # warm undersides near the horizon
+        img = np.ascontiguousarray(img[:, pad:pad + W])
+    elif name == "sky_night_mostly":                   # noite com poucas nuvens pequenas
+        img = vgrad(H, W, [(0, (4, 8, 28)), (0.6, (14, 26, 64)), (1, (32, 52, 98))])
+        stars(img, 12, int(360 * s), max_y=0.95)
+        mx, my = W * 0.80, H * 0.18
+        moon(img, mx, my, 11 * s, 80 * s)
+        puffs(img, 18, 0.24, 0.10, 1.05, 2.0, (78, 90, 124), (18, 24, 46), 0.75, (mx, my), flat=3.0,
+              soft=0.20, rim=(150, 162, 200), ambient=0.45)
     else:                                              # sky_night_overcast
         img = vgrad(H, W, [(0, (12, 14, 22)), (1, (34, 38, 52))])
         puffs(img, 55, 0.8, -0.2, 1.2, 0.8, (40, 44, 58), (18, 20, 28), 0.8, None, flat=6.0, soft=0.5, ambient=0.6)
@@ -293,36 +349,106 @@ def make(name, W, H):
     return Image.fromarray(np.clip(img + grain, 0, 255).astype(np.uint8))
 
 
+# S3: every sky has the same three ranges of mountains, only tinted for the scene. New skies
+# take the mountains (pixels below the far ridge line) from the closest original photo.
+S3_MOUNTAINS_FROM = {"sky_day_mostly": "sky_day_partly", "sky_night_mostly": "sky_night_partly",
+                     "sky_twilight_cloudy": "sky_dusk", "sky_twilight_overcast": "sky_dusk",
+                     "sky_drizzle": "sky_overcast_day"}
+
+
+def s3_ridge_line(photos):
+    """Far ridge line of the S3 mountains (same in every original photo): per photo, the
+    first clear step down in brightness in each column; the median over the photos, then
+    a running median along x, removes clouds and noise."""
+    H, W, _ = photos[0].shape
+    tops = []
+    for p in photos:
+        L = p.mean(2)
+        d = L[1:] - L[:-1]
+        t = np.full(W, H - 1, np.int32)
+        y0 = int(H * 0.64)
+        for x in range(W):
+            hit = np.nonzero(d[y0:, x] < -6)[0]
+            if len(hit): t[x] = y0 + 1 + hit[0]
+        tops.append(t)
+    top = np.median(np.array(tops), 0)
+    pad = np.pad(top, 2, mode="edge")
+    return np.median(np.lib.stride_tricks.sliding_window_view(pad, 5), 1)
+
+
+def s3_mountains(img, ref, top):
+    """Copy the mountains of `ref` (an original S3 photo) below the ridge line onto img."""
+    H, W, _ = img.shape
+    yy = np.arange(H)[:, None]
+    a = np.clip(yy - top[None, :] + 0.3, 0, 1)[..., None]   # from just below the edge: no light outline
+    img[:] = img * (1 - a) + ref * a
+
+
+def read_c(path):
+    """name -> JPEG bytes of an existing sky_images.c (kept byte for byte)."""
+    import re
+    try:
+        t = open(path).read()
+    except OSError:
+        return {}
+    return {n: bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", body))
+            for n, body in re.findall(r"static const uint8_t (\w+)\[\d+\] = \{(.*?)\};", t, re.S)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--size", default="1280x720")
     ap.add_argument("--out", help=".c file (JPEG arrays + kSkyImages)")
     ap.add_argument("--preview", help="contact sheet PNG")
-    ap.add_argument("--quality", type=int, default=86)
+    ap.add_argument("--quality", type=int, default=90)
+    ap.add_argument("--s3", action="store_true", help="estilo do S3: montanhas em silhueta")
+    ap.add_argument("--keep", action="store_true", help="mantém os bytes dos céus que já estão em --out")
+    ap.add_argument("--redo", action="append", default=[], help="com --keep: gera de novo este céu (repetível)")
     a = ap.parse_args()
     W, H = map(int, a.size.split("x"))
-    imgs = {n: make(n, W, H) for n in NAMES}
+    names = NAMES + EXTRA
+    old = read_c(a.out) if a.keep and a.out else {}
+    redo = {n: old.pop(n) for n in a.redo if n in old}         # regenerated, not kept
+    imgs = {}
+    for n in names:
+        if n in old:
+            imgs[n] = Image.open(io.BytesIO(old[n])).convert("RGB")
+            continue
+        im = make(n, W, H)
+        if a.s3:
+            arr = np.asarray(im, np.float32).copy()
+            pic = lambda k: np.asarray(Image.open(io.BytesIO(old[k])).convert("RGB"), np.float32)
+            if "ridge" not in locals():
+                ridge = s3_ridge_line([pic(k) for k in ("sky_day_clear", "sky_dusk", "sky_overcast_day")])   # smooth skies
+            s3_mountains(arr, pic(S3_MOUNTAINS_FROM[n]), ridge)
+            im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+        imgs[n] = im
     if a.preview:
         tw, th = W // 4, H // 4
-        sheet = Image.new("RGB", (tw * 4, th * 3))
-        for i, n in enumerate(NAMES):
+        sheet = Image.new("RGB", (tw * 4, th * ((len(names) + 3) // 4)))
+        for i, n in enumerate(names):
             sheet.paste(imgs[n].resize((tw, th)), ((i % 4) * tw, (i // 4) * th))
         sheet.save(a.preview)
     if a.out:
+        style = ("montanhas copiadas dos céus originais do S3" if a.s3 else "atmosfera, nuvens volumétricas, sem paisagem")
         parts = [f"// Céus pré-renderizados {W}x{H} (JPEG, decodificados sob demanda na PSRAM).\n"
-                 "// Gerado por tools/sky_art.py (procedural: atmosfera, nuvens volumétricas, sem paisagem).\n"
+                 f"// Gerado por tools/sky_art.py (procedural: {style}).\n"
                  "#include <stdint.h>\n#include <stddef.h>\n#include \"modules/clock/sky_images.h\"\n"]
         total = 0
-        for n in NAMES:
-            buf = io.BytesIO()
-            imgs[n].save(buf, "JPEG", quality=a.quality, optimize=True, subsampling=0)
-            b = buf.getvalue(); total += len(b)
+        for n in names:
+            if n in old:
+                b = old[n]
+            else:
+                buf = io.BytesIO()
+                imgs[n].save(buf, "JPEG", quality=a.quality, optimize=True, subsampling=0)
+                b = buf.getvalue()
+            total += len(b)
             rows = ",\n  ".join(",".join(f"0x{x:02x}" for x in b[i:i + 24]) for i in range(0, len(b), 24))
             parts.append(f"\nstatic const uint8_t {n}[{len(b)}] = {{\n  {rows}\n}};\n")
         parts.append("\nconst SkyImage kSkyImages[SKY_COUNT] = {\n" +
-                     "".join(f"  {{{n}, sizeof {n}}},\n" for n in NAMES) + "};\n")
+                     "".join(f"  {{{n}, sizeof {n}}},\n" for n in names) + "};\n")
         open(a.out, "w").write("".join(parts))
-        print(f"{a.out}: {len(NAMES)} céus, {total // 1024} KB")
+        print(f"{a.out}: {len(names)} céus, {total // 1024} KB")
 
 
 if __name__ == "__main__":

@@ -201,18 +201,8 @@ static float sunAltFor(float h) {
   if (!isnan(a)) return a;
   return 60.0f * sinf((h - 6.0f) / 12.0f * (float)M_PI);
 }
-// Sky photo by sun altitude: day above +6 deg, golden hour +6..0, twilight 0..-6, night below.
-static int pickSky(float alt, int code) {
-  const bool nightA = alt < -6.0f;
-  if (isStorm(code)) return SKY_STORM;
-  if (isWet(code)) return nightA ? SKY_NIGHT_OVERCAST : rainLevel(code) == 1 ? SKY_OVERCAST_DAY : SKY_RAIN;
-  if (isFog(code)) return nightA ? SKY_NIGHT_OVERCAST : SKY_FOG;
-  if (code >= 3) return nightA ? SKY_NIGHT_OVERCAST : SKY_OVERCAST_DAY;
-  if (nightA) return code >= 1 ? SKY_NIGHT_PARTLY : SKY_NIGHT_CLEAR;
-  if (alt < 0.0f) return SKY_DUSK;
-  if (alt < 6.0f) return SKY_DAWN;
-  return code >= 1 ? SKY_DAY_PARTLY : SKY_DAY_CLEAR;
-}
+// Sky photo by sun altitude and cloud cover: modules/weather/sky_pick.h (shared, tested).
+static int pickSky(float alt, int code) { return skyFor(alt, code); }
 static int lastSkyId = -1;
 static float lastSkyAlt = 90.0f;
 int currentSkyId() { return lastSkyId; }
@@ -222,7 +212,7 @@ int currentSkyId() { return lastSkyId; }
 // storm and the clear-sky dawn/dusk photos are left as they are.
 void applySkyVeil(lv_obj_t *veil) {
   if (!veil) return;
-  const bool dayGrey = lastSkyId == SKY_OVERCAST_DAY || lastSkyId == SKY_RAIN || lastSkyId == SKY_FOG;
+  const bool dayGrey = skyGetsTwilightVeil(lastSkyId);
   const float a = lastSkyAlt;
   if (!dayGrey || a >= 8.0f || a < -6.5f) { lv_obj_set_hidden(veil, true); return; }
   auto mix = [](uint32_t x, uint32_t y, float t) -> uint32_t {
@@ -595,8 +585,13 @@ static void clockRender() {
   const bool have = wx.haveWeather;
   const int code = wx.code, rain = wx.dayRain[0], hcount = wx.hourCount;
   const float temp = wx.temp, tmax = wx.tmax[0], tmin = wx.tmin[0];
-  char hl[HOURS][6]; float ht[HOURS]; int hc[HOURS]; bool hd[HOURS];
-  for (int i = 0; i < HOURS; ++i) { memcpy(hl[i], wx.hourLabel[i], 6); ht[i] = wx.hourTemp[i]; hc[i] = wx.hourCode[i]; hd[i] = wx.hourIsDay[i]; }
+  char hl[HOURS][6]; float ht[HOURS]; int hc[HOURS]; bool hd[HOURS], hok[HOURS];
+  for (int i = 0; i < HOURS; ++i) {                     // every 3 hours (weather_hours.h): 12 h in 5 columns
+    const int k = wxHourSlot(i, WX_CLOCK_STEP, hcount);
+    hok[i] = k >= 0;
+    const int s = hok[i] ? k : 0;
+    memcpy(hl[i], wx.hourLabel[s], 6); ht[i] = wx.hourTemp[s]; hc[i] = wx.hourCode[s]; hd[i] = wx.hourIsDay[s];
+  }
   const bool liveDay = wx.isDay;
   const uint32_t wv = wx.weatherVersion;
   xSemaphoreGive(wxMtx);
@@ -636,7 +631,7 @@ static void clockRender() {
   show(chev, have && hcount > 0);
   if (!have) return;                                          // hours only with fresh data
   for (int i = 0; i < HOURS; ++i) {
-    const bool ok = i < hcount;
+    const bool ok = hok[i];
     show(hourCol[i], ok);
     if (!ok) continue;
     setLabelIfChanged(hourLbl[i], i == 0 ? T("Agora", "Now") : hl[i]);
