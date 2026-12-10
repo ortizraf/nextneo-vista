@@ -687,7 +687,7 @@ nextneo-vista/
 ├── docker/  tools/  docs/         # comuns: build via Docker, scripts, documentação
 ```
 
-**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceção conhecida: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL).
+**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceções conhecidas: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL); o enum `SkyId` fica em `shared/src/modules/weather/sky_pick.h` e é incluído pelo `sky_images.h` de cada placa, porque as duas placas têm os mesmos 16 céus na mesma ordem (só o tamanho muda).
 
 **Cada placa fornece** o contrato de `core/board.h`, as telas e a tabela `kScreenTable`, o kit de UI, `kBoardWeb` e a implementação de `flight_radar.cpp` (lista completa na seção 11.1).
 
@@ -786,6 +786,7 @@ O app tem **português (padrão)** e **inglês**: as 14 telas, o menu e a págin
 - Leitura do touch: escreva `B5 AB A5 5A 00 00 00 08` em 0x3B e leia 8 bytes. `b[1]` = toques, x = `(b[2]&0x0F)<<8 | b[3]`, y = `(b[4]&0x0F)<<8 | b[5]`.
 - O touch "pisca" enquanto o dedo está apoiado. Em botões, exija ~6 leituras vazias para considerar que o dedo saiu.
 - Teclado na tela: use 320 px de altura e fonte de 20 pt nas teclas.
+- Barras, pontos e linhas feitos com `lv_obj_create` precisam de padding 0 e rolagem desligada (`plainDeco()` no Clima da P4). Sem isso, num objeto menor que o padding do tema, o LVGL desenha barras de rolagem dentro dele. Detalhes em [`docs/p4-display.md`](docs/p4-display.md).
 
 ---
 
@@ -1016,6 +1017,9 @@ Além disso, cada placa fornece:
 ### 11.2 ESP32-S3 3,5" (`esp32-s3/`): modo manutenção
 
 Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções de `shared/` automaticamente; mudanças de tela só quando necessário. Detalhes de hardware na seção 8.
+
+- **Flash no limite:** o app usa 95,8 % da partição (sobram ~138 KB, dez/2026). Melhorias novas vão para a P4; no S3 só o que for pedido. O maior arquivo é `modules/clock/sky_images.c` (16 céus, ~193 KB).
+- **Céus do S3:** gere com `python3 tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c`. O `--s3` copia as montanhas das fotos originais para os céus novos; o `--keep` não toca nas fotos que já existem. Para refazer uma só, acrescente `--redo <nome>`.
 
 ### 11.3 ESP32-P4 5" (`esp32-p4/`): esqueleto pronto
 

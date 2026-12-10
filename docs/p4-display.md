@@ -96,6 +96,18 @@ Outros ajustes da P4 no mesmo período:
 - **Tela ciano seguida de reinício** não é problema do display: é o *task watchdog* do
   núcleo 0. Veja [`rede-e-watchdog.md`](rede-e-watchdog.md).
 
+### LVGL: objetos pequenos e tela antes dos dados
+
+- **Barras de rolagem dentro de objetos pequenos.** Um `lv_obj_create` simples herda o
+  padding do tema. Numa barra ou num ponto menor que esse padding, a área interna fica
+  negativa e o LVGL desenha as duas barras de rolagem dentro do objeto (apareciam como dois
+  tracinhos nas barras de chuva da aba Horas). Para barras, pontos, linhas e destaques feitos
+  de `lv_obj`, use `plainDeco()` (`weather_screen.cpp`): padding 0, sem `SCROLLABLE` e
+  `LV_SCROLLBAR_MODE_OFF`.
+- **Antes da primeira resposta da API**, gráficos e cartões posicionados pelos dados ficam
+  empilhados no canto. No Clima, as abas Horas e Dias ficam escondidas atrás de
+  "Carregando previsão..." (ou "Configure o Wi-Fi") até `wx.haveWeather`.
+
 ## 4. O que foi tentado e NÃO funcionou
 
 | tentativa | resultado | por quê |
