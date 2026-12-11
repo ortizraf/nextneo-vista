@@ -60,32 +60,24 @@ static bool httpGetJson(const String &url, JsonDocument &doc, String &error) {
   return false;
 }
 
-// Open-Meteo's CURRENT weather_code comes from the forecast model and often says "garoa"
-// while the sun is out (it follows the rain chance of the coming hours). Seen: code 51 with
-// UV 5.8, humidity 50 %, cloud cover 35 %, 0.1 mm. For drizzle / rain (51-67) trust it only
-// when the sky is mostly covered (>= 60 %) AND it is really raining (>= 0.2 mm in 15 min);
-// otherwise show the sky from the cloud cover. Showers / storms (80+) are kept as sent.
-// Hourly / daily codes are forecasts and are not touched.
-static constexpr int OVERCAST_PCT = 71;   // total cloud cover from which "now" is shown as overcast
+// Open-Meteo's CURRENT weather_code comes from the model: it may say "garoa" with the sun out
+// (seen: code 51, UV 5.8, 35 % clouds, 0.1 mm) or "nublado" under thin high clouds with blue
+// sky (97 % total, 96 % high, 7 % low). "Now" is checked in checkCurrentCode (weather_codes.h)
+// against the effective cloud cover. Hourly / daily codes are forecasts and are not touched.
 
-static int checkCurrentCode(int code, float precipMm, int cloudPct) {
-  if (cloudPct < 0) return code;
-  // Clear / partly cloudy with lots of cloud: the model often misses low clouds -> overcast.
-  if (code <= 2) return cloudPct >= OVERCAST_PCT ? 3 : code;
-  if (code < 51 || code > 67) return code;   // fog, snow, showers, storms: as the API says
-  // Drizzle / rain (51-67): kept only if it is really raining; otherwise use the cloud cover.
-  if (cloudPct >= 60 && precipMm >= 0.2f) return code;
-  if (cloudPct < 20) return 0;          // céu limpo
-  if (cloudPct < 50) return 1;          // poucas nuvens
-  if (cloudPct < OVERCAST_PCT) return 2;   // parcialmente nublado
-  return 3;                             // nublado
+int currentCloudCover() {
+  xSemaphoreTake(wxMtx, portMAX_DELAY);
+  const int pct = wx.haveWeather ? wx.cloudPct : -1;
+  xSemaphoreGive(wxMtx);
+  return pct;
 }
 
 bool weatherFetch() {
   if (WiFi.status() != WL_CONNECTED) return false;
   String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(cfg.lat, 4) +
                "&longitude=" + String(cfg.lon, 4) +
-               "&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m,apparent_temperature,uv_index,precipitation,cloud_cover,is_day"
+               "&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m,apparent_temperature,uv_index,precipitation,cloud_cover,"
+               "cloud_cover_low,cloud_cover_mid,cloud_cover_high,is_day"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
                "precipitation_sum,precipitation_hours,cloud_cover_mean"
@@ -126,12 +118,16 @@ bool weatherFetch() {
   {
     const int apiCode = doc["current"]["weather_code"] | 0;
     const float precip = doc["current"]["precipitation"] | 0.0f;
-    const int cloud = doc["current"]["cloud_cover"] | -1;
-    wx.code = checkCurrentCode(apiCode, precip, cloud);
+    JsonObjectConst cur = doc["current"];
+    const int total = cur["cloud_cover"] | -1, low = cur["cloud_cover_low"] | -1;
+    const int mid = cur["cloud_cover_mid"] | -1, high = cur["cloud_cover_high"] | -1;
+    const int cloud = effectiveCloudCover(total, low, mid, high);
+    wx.code = checkCurrentCode(apiCode, precip, total, cloud);
+    wx.cloudPct = cloud;
     wx.isDay = (doc["current"]["is_day"] | 1) != 0;
     if (wx.code != apiCode)
-      Log.printf("Clima: API disse %d (%s), mas nuvens %d%% e %.1f mm -> mostrando %d\n",
-                 apiCode, weatherText(apiCode), cloud, precip, wx.code);
+      Log.printf("Clima: API disse %d (%s); nuvens %d%% (baixas %d, médias %d, altas %d -> efetivas %d%%), %.1f mm -> mostrando %d\n",
+                 apiCode, weatherText(apiCode), total, low, mid, high, cloud, precip, wx.code);
   }
   wx.humidity = doc["current"]["relative_humidity_2m"] | 0;
   wx.wind = doc["current"]["wind_speed_10m"] | 0.0f;

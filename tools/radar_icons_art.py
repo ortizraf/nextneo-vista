@@ -3,7 +3,7 @@
 transparent, nose up, drawn 4x supersampled and reduced to SIZE px (smooth edges at any
 LVGL scale/rotation). Writes esp32-p4/src/assets/images/radar_icons.c (ARGB8888, B,G,R,A).
 
-    python3 tools/radar_icons_art.py [--preview out.png]
+    ./tools/firmware.sh py tools/radar_icons_art.py [--preview out.png]   (Docker: pillow in the container)
 """
 import os, sys
 from PIL import Image, ImageDraw

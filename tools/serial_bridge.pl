@@ -7,23 +7,35 @@
 #   perl tools/serial_bridge.pl /dev/cu.usbmodem1201 <arquivo-onde-gravar-a-porta-tcp>
 #
 # Escuta só em 127.0.0.1; uma conexão por vez; a serial é aberta a cada conexão.
+#
+# BRIDGE_HOLD_MS=<ms> (placas com chip USB-serial e circuito de auto-reset, ex.: CH343 da P4):
+# o estado DTR=1 + RTS=1 fica guardado até o próximo comando (no máximo <ms>) e não é aplicado
+# se outro comando chegar antes. Motivo: o pyserial manda DTR e RTS em comandos separados,
+# ~50 ms um do outro (espera a confirmação de cada um). Na passagem de (DTR 0, RTS 1) para
+# (DTR 1, RTS 0) do reset clássico, o estado intermediário (1, 1) solta o EN com o IO0 ainda
+# alto, e a placa reinicia no modo normal ("Wrong boot mode detected (0x30f)"). Localmente o
+# esptool muda os dois de uma vez (TIOCMSET); a ponte faz o mesmo. Os outros estados vão na
+# hora. Sem a variável (S3, USB nativo), tudo vai na hora: o reset do USB nativo usa (1, 1).
 use strict;
 use warnings;
 use IO::Socket::INET;
 use IO::Select;
 use POSIX qw(:termios_h);
 use Fcntl;
+use Time::HiRes qw(time);
 
 my ($dev, $portfile) = @ARGV;
 die "uso: $0 <porta-serial> <arquivo-porta>\n" unless $dev && $portfile;
 
 # macOS ioctls
-use constant { TIOCMBIS => 0x8004746c, TIOCMBIC => 0x8004746b, IOSSIOSPEED => 0x80085402,
+use constant { TIOCMBIS => 0x8004746c, TIOCMBIC => 0x8004746b, TIOCMGET => 0x4004746a,
+               TIOCMSET => 0x8004746d, IOSSIOSPEED => 0x80085402,
                TIOCM_DTR => 0x002, TIOCM_RTS => 0x004 };
 use constant { IAC => 255, DONT => 254, DO => 253, WONT => 252, WILL => 251, SB => 250, SE => 240,
                COM_PORT => 44 };
 my %SUPPORTED = (0 => 1, 3 => 1, COM_PORT() => 1);   # BINARY, SGA, COM-PORT-OPTION
 
+my $HOLD = ($ENV{BRIDGE_HOLD_MS} // 0) / 1000;   # set before the accept loop; 0 = never hold
 $SIG{PIPE} = 'IGNORE';
 my $srv = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1, ReuseAddr => 1)
   or die "ponte: não consegui escutar: $!\n";
@@ -34,6 +46,7 @@ close $pf;
 while (my $c = $srv->accept) { serve($c); close $c; }
 
 sub xioctl { my ($fh, $req, $val) = @_; ioctl($fh, $req, $val) }
+sub modem_bits { my $fh = shift; my $b = pack('i', 0); ioctl($fh, TIOCMGET, $b) or return 0; unpack('i', $b) }
 
 sub open_serial {
   my $fh;
@@ -71,6 +84,13 @@ sub serve {
   my $s = eval { open_serial() };
   unless ($s) { warn $@; return; }
   my (%did, %will);
+  my ($pending, $deadline);                    # coalesced DTR/RTS bits waiting to be applied
+  my $flush_lines = sub {
+    return unless defined $pending;
+    ioctl($s, TIOCMSET, pack('i', $pending));
+    warn sprintf("ponte %.3f DTR=%d RTS=%d\n", time, ($pending & TIOCM_DTR) ? 1 : 0, ($pending & TIOCM_RTS) ? 1 : 0) if $ENV{BRIDGE_DEBUG};
+    undef $pending;
+  };
   my ($st, $cmd, $sb) = (0, 0, '');
 
   my $reply = sub { write_all($c, pack('C*', @_)) };
@@ -82,10 +102,18 @@ sub serve {
       xioctl($s, IOSSIOSPEED, pack('Q', $baud)) if $baud;         # ignorado em USB nativo
     } elsif ($sub == 5 && length $data) {                         # SET-CONTROL
       my $v = ord $data;
-      xioctl($s, TIOCMBIS, pack('i', TIOCM_DTR)) if $v == 8;
-      xioctl($s, TIOCMBIC, pack('i', TIOCM_DTR)) if $v == 9;
-      xioctl($s, TIOCMBIS, pack('i', TIOCM_RTS)) if $v == 11;
-      xioctl($s, TIOCMBIC, pack('i', TIOCM_RTS)) if $v == 12;
+      if ($HOLD && ($v == 8 || $v == 9 || $v == 11 || $v == 12)) {
+        my $bits = $pending // modem_bits($s);
+        $bits |= TIOCM_DTR if $v == 8;  $bits &= ~TIOCM_DTR if $v == 9;
+        $bits |= TIOCM_RTS if $v == 11; $bits &= ~TIOCM_RTS if $v == 12;
+        ($pending, $deadline) = ($bits, time + $HOLD);
+        $flush_lines->() unless ($bits & (TIOCM_DTR | TIOCM_RTS)) == (TIOCM_DTR | TIOCM_RTS);
+      } else {
+        xioctl($s, TIOCMBIS, pack('i', TIOCM_DTR)) if $v == 8;
+        xioctl($s, TIOCMBIC, pack('i', TIOCM_DTR)) if $v == 9;
+        xioctl($s, TIOCMBIS, pack('i', TIOCM_RTS)) if $v == 11;
+        xioctl($s, TIOCMBIC, pack('i', TIOCM_RTS)) if $v == 12;
+      }
     } elsif ($sub == 12 && length $data) {                        # PURGE-DATA
       my $v = ord $data;
       POSIX::tcflush(fileno $s, $v == 1 ? TCIFLUSH : $v == 2 ? TCOFLUSH : TCIOFLUSH);
@@ -96,7 +124,9 @@ sub serve {
 
   my $sel = IO::Select->new($c, $s);
   LOOP: while (1) {
-    for my $h ($sel->can_read) {
+    my @ready = $sel->can_read(defined $pending ? ($deadline - time > 0 ? $deadline - time : 0) : undef);
+    $flush_lines->() if defined $pending && time >= $deadline;
+    for my $h (@ready) {
       my $n = sysread($h, my $buf, 4096);
       if ($h == $s) {
         next if !defined $n && $!{EAGAIN};
@@ -122,12 +152,12 @@ sub serve {
         }
         elsif ($st == 3) { if ($b == IAC) { $st = 4 } else { $sb .= chr $b } }
         elsif ($st == 4) {
-          if    ($b == SE)  { write_all($s, $out) or last LOOP; $out = ''; $handle_sb->(); $st = 0 }
+          if    ($b == SE)  { if (length $out) { $flush_lines->(); write_all($s, $out) or last LOOP } $out = ''; $handle_sb->(); $st = 0 }
           elsif ($b == IAC) { $sb .= chr 255; $st = 3 }
           else              { $st = 3 }
         }
       }
-      write_all($s, $out) or last LOOP if length $out;
+      if (length $out) { $flush_lines->(); write_all($s, $out) or last LOOP }   # pending lines first
     }
   }
   close $s;

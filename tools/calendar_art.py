@@ -8,7 +8,7 @@ Outputs:
                                                   JPEG sprite and a 4-bit RLE alpha mask
   esp32-p4/src/modules/calendar/calendar_art.c   5" landscape (1280x720), same format
   assets/calendar/out/<WxH>/background.jpg, <cat>.png   5" sets (720x1280 and 1280x720)
-Needs Pillow:  python3 -m pip install pillow   (run from the repo root)
+Run in Docker (Pillow + numpy live in the container):  ./tools/firmware.sh py tools/calendar_art.py
 """
 import io
 import numpy as np, os, sys

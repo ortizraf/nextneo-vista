@@ -18,6 +18,7 @@ struct WeatherData {
   float hourTemp[WX_HOURS] = {0};
   int hourCode[WX_HOURS] = {0};
   bool isDay = true;                  // Open-Meteo is_day for "now"
+  int cloudPct = -1;                  // effective cloud cover "now" (weather_codes.h), -1 unknown
   bool hourIsDay[WX_HOURS] = {};     // filled by weatherFetch (hourCount entries)
   int hourRain[WX_HOURS] = {0};
   int humidity = 0;
@@ -40,4 +41,5 @@ bool weatherFetch();                                  // forecast for cfg.lat/lo
 bool weatherGeocodeFetch();                           // sh.pendingCity -> cfg.lat/lon
 bool applyManualLocation(const String &input);       // "Nome @ lat,lon", no network
 
+int currentCloudCover();                              // wx.cloudPct of the live forecast, else -1
 bool cachedWeatherCode(int &code);                    // last forecast saved by the Clock screen

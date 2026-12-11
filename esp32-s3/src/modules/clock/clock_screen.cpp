@@ -190,7 +190,10 @@ static float sunAltFor(float h) {
   return 60.0f * sinf((h - 6.0f) / 12.0f * (float)M_PI);
 }
 // Sky photo by sun altitude and cloud cover: modules/weather/sky_pick.h (shared, tested).
-static int pickSky(float alt, int code) { return skyFor(alt, code); }
+static int pickSky(float alt, int code) {
+  const int pct = currentCloudCover();          // live forecast only (the boot cache has just the code)
+  return skyFor(alt, code, code == 3 ? pct : -1);
+}
 static int lastSkyId = -1;
 static float lastSkyAlt = 90.0f;
 int currentSkyId() { return lastSkyId; }
