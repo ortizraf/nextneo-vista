@@ -119,7 +119,47 @@ static void test_sky_twilight_veil_only_on_grey_day_photos() {
       const int id = skyFor(a, c);
       TEST_ASSERT_TRUE(id >= 0 && id < SKY_COUNT);
     }
-  static_assert(SKY_COUNT == 16, "tools/sky_art.py gera 16 céus (NAMES + EXTRA) nesta ordem");
+  static_assert(SKY_COUNT == 17, "tools/sky_art.py gera 17 céus (NAMES + EXTRA) nesta ordem");
+}
+
+// ---- "Agora": cobertura efetiva (nuvens altas com peso menor) e nível de nuvens
+static void test_effective_cloud_cover() {
+  TEST_ASSERT_EQUAL_INT(77, effectiveCloudCover(97, 7, 23, 96));   // 11/12 08:30: cirros + azul -> "75 %"
+  TEST_ASSERT_EQUAL_INT(70, effectiveCloudCover(100, 0, 0, 100));  // só cirros: no máximo "75 %", nunca nublado
+  TEST_ASSERT_EQUAL_INT(100, effectiveCloudCover(100, 100, 0, 0)); // nuvens baixas fecham o céu
+  TEST_ASSERT_EQUAL_INT(0, effectiveCloudCover(0, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(80, effectiveCloudCover(80, -1, 10, 10));  // camada ausente: total como veio
+  TEST_ASSERT_EQUAL_INT(-1, effectiveCloudCover(-1, 10, 10, 10));
+}
+
+static void test_cloud_levels() {
+  const int pct[] = {0, 19, 20, 44, 45, 64, 65, 84, 85, 100};
+  const int code[] = {0, 0, 1, 1, 2, 2, 3, 3, 3, 3};
+  for (int i = 0; i < 10; ++i) TEST_ASSERT_EQUAL_INT(code[i], codeFromCloudCover(pct[i]));
+}
+
+static void test_check_current_code() {
+  TEST_ASSERT_EQUAL_INT(3, checkCurrentCode(3, 0, 97, 77));        // nublado com cirros -> nível 3, foto 75 %
+  TEST_ASSERT_EQUAL_INT(2, checkCurrentCode(3, 0, 90, 50));        // API nublado, efetivo 50 % -> parcialmente
+  TEST_ASSERT_EQUAL_INT(3, checkCurrentCode(1, 0, 95, 90));        // API poucas nuvens, céu fechado -> nublado
+  TEST_ASSERT_EQUAL_INT(51, checkCurrentCode(51, 0.4f, 94, 40));   // garoa real: conferida pelo total
+  TEST_ASSERT_EQUAL_INT(1, checkCurrentCode(51, 0.1f, 94, 40));    // "garoa" sem chuva: pelo efetivo
+  TEST_ASSERT_EQUAL_INT(0, checkCurrentCode(61, 0.5f, 30, 10));    // chuva com 30 % de nuvens: não
+  TEST_ASSERT_EQUAL_INT(80, checkCurrentCode(80, 0, 10, 5));       // pancadas: como veio
+  TEST_ASSERT_EQUAL_INT(45, checkCurrentCode(45, 0, 100, 100));    // neblina: como veio
+  TEST_ASSERT_EQUAL_INT(3, checkCurrentCode(3, 0, -1, -1));        // sem cobertura: como veio
+}
+
+static void test_sky_cloudy_75_only_by_day() {
+  TEST_ASSERT_EQUAL_INT(SKY_DAY_CLOUDY, skyFor(DAY, 3, 72));
+  TEST_ASSERT_EQUAL_INT(SKY_DAY_CLOUDY, skyFor(DAY, 3, 65));
+  TEST_ASSERT_EQUAL_INT(SKY_OVERCAST_DAY, skyFor(DAY, 3, 85));
+  TEST_ASSERT_EQUAL_INT(SKY_OVERCAST_DAY, skyFor(DAY, 3, -1));      // só o código (cache do boot)
+  TEST_ASSERT_EQUAL_INT(SKY_TWILIGHT_OVERCAST, skyFor(DAWN, 3, 72)); // nascer/pôr do sol: sem 75 %
+  TEST_ASSERT_EQUAL_INT(SKY_TWILIGHT_OVERCAST, skyFor(DUSK, 3, 72));
+  TEST_ASSERT_EQUAL_INT(SKY_NIGHT_OVERCAST, skyFor(NIGHT, 3, 72));   // noite: sem 75 %
+  TEST_ASSERT_EQUAL_INT(SKY_OVERCAST_DAY, skyFor(DAY, 73, 70));      // neve: nublado
+  TEST_ASSERT_EQUAL_INT(SKY_DAY_PARTLY, skyFor(DAY, 2, 70));         // só o código 3 usa a cobertura
 }
 
 int main() {
@@ -136,5 +176,9 @@ int main() {
   RUN_TEST(test_sky_period_limits);
   RUN_TEST(test_sky_rain_fog_storm);
   RUN_TEST(test_sky_twilight_veil_only_on_grey_day_photos);
+  RUN_TEST(test_effective_cloud_cover);
+  RUN_TEST(test_cloud_levels);
+  RUN_TEST(test_check_current_code);
+  RUN_TEST(test_sky_cloudy_75_only_by_day);
   return UNITY_END();
 }

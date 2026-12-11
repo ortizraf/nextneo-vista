@@ -5,11 +5,12 @@ Mesmo estilo dos céus da S3 (480x320): gradiente do céu, sol/lua com halo, nuv
 ruído fractal (fBm), três camadas de montanhas e, à noite, estrelas. Tudo procedural:
 nada de fotos de terceiros. Gera JPEGs e um .c com o mesmo enum SkyId (sky_images.h).
 
-  pip install numpy pillow
-  python3 tools/sky_art.py --size 1280x720 --keep --out esp32-p4/src/modules/clock/sky_images.c
-  python3 tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c
-  (--keep mantém os bytes dos céus que já estão no .c e só gera os que faltam)
-  python3 tools/sky_art.py --size 1280x720 --preview /tmp/ceus.png   # folha para conferir
+Roda no Docker (pillow e numpy ficam no container, nada instalado no computador):
+  ./tools/firmware.sh py tools/sky_art.py --size 1280x720 --keep --out esp32-p4/src/modules/clock/sky_images.c
+  ./tools/firmware.sh py tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c
+  (--keep mantém os bytes dos céus que já estão no .c e só gera os que faltam; --redo <nome> refaz um)
+  ./tools/firmware.sh py tools/sky_art.py --size 1280x720 --preview ceus.png   # folha para conferir
+  (caminhos relativos à raiz do repositório: o container só enxerga a pasta do projeto)
 """
 import argparse
 import io
@@ -22,7 +23,8 @@ NAMES = ["sky_day_clear", "sky_day_partly", "sky_overcast_day", "sky_rain", "sky
          "sky_dawn", "sky_dusk", "sky_night_clear", "sky_night_partly", "sky_night_overcast"]
 # Matriz de nuvens (limpo / ~20 % / ~50 % / 100 %) para dia, noite e nascer/pôr do sol, mais a
 # garoa. Entram depois dos 11 originais, na mesma ordem do enum SkyId (shared/.../sky_pick.h).
-EXTRA = ["sky_day_mostly", "sky_night_mostly", "sky_twilight_cloudy", "sky_twilight_overcast", "sky_drizzle"]
+EXTRA = ["sky_day_mostly", "sky_night_mostly", "sky_twilight_cloudy", "sky_twilight_overcast", "sky_drizzle",
+         "sky_day_cloudy"]   # dia ~75 %: muitas nuvens, pequenos espaços azuis
 
 
 def fbm(w, h, seed, octaves=6, base=3.0, aspect=1.0):
@@ -330,6 +332,16 @@ def make(name, W, H):
         puffs(img, 59, 0.50, 0.45, 0.92, 2.2, (255, 164, 112), (120, 70, 92), 0.9, (dx, dy), flat=4.0,
               soft=0.18, rim=(255, 210, 160), ambient=0.35)          # warm undersides near the horizon
         img = np.ascontiguousarray(img[:, pad:pad + W])
+    elif name == "sky_day_cloudy":                     # ~75 %: nuvens com volume, só pequenos espaços azuis
+        pad = W // 10; W2 = W + 2 * pad
+        sxx = sx + pad
+        img = vgrad(H, W2, [(0, (24, 88, 192)), (0.6, (64, 134, 220)), (1, (136, 182, 232))])
+        sun(img, sxx, sy, 13 * s, halo=0.7)
+        puffs(img, 76, 0.68, -0.15, 1.15, 2.8, (250, 251, 255), (112, 126, 156), 1.0, (sxx, sy), flat=2.4,
+              soft=0.10, ambient=0.35)
+        puffs(img, 77, 0.58, 0.45, 1.15, 3.4, (242, 246, 252), (112, 126, 156), 0.95, (sxx, sy), flat=3.2,
+              soft=0.10, ambient=0.35)
+        img = np.ascontiguousarray(img[:, pad:pad + W])
     elif name == "sky_night_mostly":                   # noite com poucas nuvens pequenas
         img = vgrad(H, W, [(0, (4, 8, 28)), (0.6, (14, 26, 64)), (1, (32, 52, 98))])
         stars(img, 12, int(360 * s), max_y=0.95)
@@ -353,7 +365,7 @@ def make(name, W, H):
 # take the mountains (pixels below the far ridge line) from the closest original photo.
 S3_MOUNTAINS_FROM = {"sky_day_mostly": "sky_day_partly", "sky_night_mostly": "sky_night_partly",
                      "sky_twilight_cloudy": "sky_dusk", "sky_twilight_overcast": "sky_dusk",
-                     "sky_drizzle": "sky_overcast_day"}
+                     "sky_drizzle": "sky_overcast_day", "sky_day_cloudy": "sky_day_partly"}
 
 
 def s3_ridge_line(photos):

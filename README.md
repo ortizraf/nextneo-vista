@@ -165,6 +165,7 @@ cd caminho/para/nextneo-vista     # a pasta onde você clonou o repositório
 ./tools/firmware.sh cleanup    # apaga imagem, volume, cache de build e .pio-docker (upload/deploy já fazem isso no fim)
 ./tools/firmware.sh pio test -e native        # qualquer comando do pio, dentro do Docker
 ./tools/firmware.sh esptool --port /dev/cu.usbmodem1201 chip-id   # esptool, dentro do Docker
+./tools/firmware.sh py tools/sky_art.py --help    # script Python (pillow + numpy), dentro do Docker
 ```
 
 **Placa:** o primeiro argumento escolhe a pasta: `s3` (padrão, `esp32-s3/`), `p4` (`esp32-p4/`, quando existir) ou `shared` (testes de lógica). Ex.: `./tools/firmware.sh s3 deploy`, `./tools/firmware.sh shared pio test -e native`. Sem a placa, vale `s3`.
@@ -186,8 +187,10 @@ Como funciona:
 | Saída do build | `<placa>/.pio-docker/build/<env>/` (no Docker) e `<placa>/.pio/build/<env>/` (no `--local`), ex. `esp32-s3/.pio-docker/build/nextneo-vista/`. São pastas separadas para os dois builds não se misturarem; `.pio-docker/` está no `.gitignore`. |
 | Gravação no Linux | A porta (`/dev/ttyACM0`) é repassada ao container com `--device`. |
 | Gravação no macOS | O Docker no Mac não acessa USB. O script sobe [`tools/serial_bridge.pl`](tools/serial_bridge.pl), uma ponte **RFC 2217** (serial por TCP) escrita em Perl, que já vem no macOS. Ela escuta só em `127.0.0.1`, numa porta livre, repassa dados e os sinais DTR/RTS (que o `esptool` usa para entrar no modo de gravação) e é encerrada no fim do comando. O container grava por `rfc2217://host.docker.internal:<porta>`. |
-| Reset de gravação | `platformio.ini` fixa `board_upload.before_reset = usb-reset` (seção `[esp32]`). Pela ponte RFC 2217 o `esptool` não consegue ler o VID/PID da placa e usaria o reset de placas com chip USB-UART, que falha com *"Wrong boot mode detected (0x28)"*. O aviso *"Failed to get VID/PID ... Using standard reset sequence"* no log é esperado e inofensivo. |
+| Reset de gravação (S3) | USB nativo. `esp32-s3/platformio.ini` fixa `board_upload.before_reset = usb-reset`. Pela ponte RFC 2217 o `esptool` não consegue ler o VID/PID da placa e usaria o reset de placas com chip USB-UART, que falha com *"Wrong boot mode detected (0x28)"*. O aviso *"Failed to get VID/PID ... Using standard reset sequence"* no log é esperado e inofensivo. |
+| Reset de gravação (P4) | A porta de gravação da P4 é um chip USB-serial **WCH CH343** (`/dev/cu.usbmodem5CF7…`) com auto-reset por DTR/RTS: `esp32-p4/platformio.ini` usa `default-reset` e o `esptool` manual leva `--before default-reset`. Para a P4 o `firmware.sh` liga `BRIDGE_HOLD_MS=250` na ponte: o pyserial manda DTR e RTS em comandos separados, ~50 ms um do outro, e o estado intermediário DTR=1 + RTS=1 soltava o EN com o IO0 alto (*"Wrong boot mode detected (0x30f)"*). A ponte segura esse estado até o próximo comando. Às vezes a 1ª tentativa de conexão falha e a 2ª entra; o `esptool` tenta sozinho. A gravação do app (~6 MB) leva ~2 min pela ponte. `BRIDGE_DEBUG=1` mostra cada mudança de DTR/RTS. |
 | Monitor | `./tools/firmware.sh monitor` precisa de um terminal interativo (não funciona com saída redirecionada). |
+| Scripts Python | `./tools/firmware.sh py <script> <args>` roda na raiz do repositório, com o Python da imagem. Pillow e numpy são instalados uma vez no volume `nnv-platformio` (`/opt/platformio/pydeps`). Os geradores de imagem (`sky_art.py`, `calendar_art.py`, `garden_art.py`, `radar_icons_art.py`) rodam assim. Caminhos de saída precisam estar dentro do projeto. |
 | Arquivos criados | O container roda com o seu usuário (`--user`), então os arquivos do build são seus, não do root. |
 
 > `upload` usa `pio run -t upload`: grava bootloader, tabela de partições (a mesma `default_8MB.csv`, seção 3) e o app, **sem rodar os testes**. Para o fluxo com testes, use a Opção A abaixo.
@@ -347,7 +350,7 @@ Dados do Open-Meteo (sem chave), com abas **Agora / Horas / Dias**. Atualiza a c
 - A temperatura grande, o card **Agora** da lista de horas e o Relógio usam o mesmo valor (`current.temperature_2m`).
 - **Por hora:** a placa guarda as próximas 24 horas, de hora em hora. A aba **Horas** mostra as próximas 8 horas, uma a uma, nas duas placas; o cartão do Relógio continua de 3 em 3 horas (5 colunas = 12 h). Qual hora vai em cada coluna: `shared/src/modules/weather/weather_hours.*` (`WX_TAB_HOURS`, `WX_CLOCK_STEP`).
 - **Antes da primeira previsão (P4):** as abas Horas e Dias mostram "Carregando previsão..." (ou "Configure o Wi-Fi") no lugar do gráfico e dos cartões, que ainda não têm posição.
-- **Condição "Agora" conferida:** o `weather_code` atual do Open-Meteo vem do modelo e às vezes diz "garoa" com sol (segue a chance de chuva das próximas horas). Para garoa/chuva (51–67), a placa só mostra chuva se a cobertura de nuvens for ≥ 60 % **e** estiver chovendo ≥ 0,2 mm; senão mostra o céu pela cobertura (limpo / poucas nuvens / parcialmente nublado / nublado) e registra no log. Previsão por hora e por dia não é alterada.
+- **Condição "Agora" conferida** (`checkCurrentCode`, em `weather_codes.*`, testada): o `weather_code` atual do Open-Meteo vem do modelo. Ele às vezes diz "garoa" com sol (segue a chance de chuva das próximas horas) ou "nublado" com cirros e céu azul. Para 0–3, a placa usa o nível da **cobertura efetiva** (veja Relógio). Para garoa/chuva (51–67), só mostra chuva se a cobertura **total** for ≥ 60 % **e** estiver chovendo ≥ 0,2 mm; senão, vale a cobertura efetiva. Neblina, neve, pancadas e tempestade ficam como vieram. Toda troca vai para o log, com as três camadas. Previsão por hora e por dia não é alterada.
 - O local vem do campo **Cidade** (nome ou `Nome @ lat,lon`). Veja a seção 0.7.
 
 **APIs consultadas** (só enquanto esta tela está aberta):
@@ -425,19 +428,24 @@ POST https://overpass-api.de/api/interpreter   (pistas do aeroporto; ver Aeropor
 ### Relógio ("Céu vivo")
 Relógio grande sobre um céu animado que muda com a hora do dia e o clima (chuva, raios, neblina, estrelas). Usa os mesmos dados do Clima, pedidos só enquanto esta tela está aberta. Tocar alterna para um modo preto minimalista.
 
-**Fotos do céu** (fundo do Relógio e do Clima): 16 nas duas placas, cada uma no seu tamanho (P4 1280×720; S3 480×320, com as montanhas do S3). A escolha usa o código WMO do Open-Meteo e a altura do sol: dia acima de +6°, nascer/pôr do sol entre −6° e +6°, noite abaixo de −6°. Os códigos 0/1/2/3 formam a matriz de nuvens:
+**Fotos do céu** (fundo do Relógio e do Clima): 17 nas duas placas, cada uma no seu tamanho (P4 1280×720; S3 480×320, com as montanhas do S3). A escolha usa o código do "Agora", a **cobertura efetiva de nuvens** e a altura do sol: dia acima de +6°, nascer/pôr do sol entre −6° e +6°, noite abaixo de −6°.
 
-| | limpo (0) | ~20 % (1) | ~50 % (2) | 100 % (3, neve) |
-|---|---|---|---|---|
-| dia | Dia limpo | Dia quase limpo | Dia parcialmente nublado | Nublado |
-| nascer/pôr do sol | Amanhecer (0° a +6°) / Crepúsculo (−6° a 0°) | Amanhecer / Crepúsculo | Pôr do sol com nuvens | Pôr do sol nublado |
-| noite | Noite limpa | Noite quase limpa | Noite parcialmente nublada | Noite nublada |
+**Cobertura efetiva:** o Open-Meteo soma as nuvens altas (cirros, finas, com o azul aparecendo) como se fechassem o céu: em 11/12 às 08:30 deu 97 % "nublado" com 96 % de nuvens altas e 7 % de baixas. A placa pede as três camadas e combina `1 − (1 − baixas)(1 − médias)(1 − 0,7 × altas)`: só cirros chegam no máximo a 70 %, nunca a nublado (naquele caso: 77 %, a foto de ~75 %). Se faltar alguma camada, usa o total.
+
+| | limpo (< 20 %) | ~20 % (20–44 %) | ~50 % (45–64 %) | ~75 % (65–84 %) | nublado (85 %+, neve) |
+|---|---|---|---|---|---|
+| dia | Dia limpo | Dia quase limpo | Dia parcialmente nublado | **Dia com muitas nuvens** | Nublado |
+| nascer/pôr do sol | Amanhecer (0° a +6°) / Crepúsculo (−6° a 0°) | Amanhecer / Crepúsculo | Pôr do sol com nuvens | Pôr do sol nublado | Pôr do sol nublado |
+| noite | Noite limpa | Noite quase limpa | Noite parcialmente nublada | Noite nublada | Noite nublada |
+
+- O ~75 % existe só de dia, e só com a previsão ao vivo: com o código guardado do último boot (sem a cobertura), aparece "Nublado".
+- O texto da condição continua "Nublado" no ~75 % (código WMO 3).
 
 - **Garoa / chuva fraca** (51–57, 61, 80) e **Chuva** (63, 65–67, 81, 82) de dia; à noite, chuva e garoa usam "Noite nublada".
 - **Neblina** (45, 48) de dia; à noite, "Noite nublada". **Tempestade** (95–99) a qualquer hora.
 - Nublado, garoa, chuva e neblina não têm versão de entardecer: perto do pôr do sol (de +8° a −6,5°) ganham um véu âmbar/azul por cima.
-- Regras: `shared/src/modules/weather/sky_pick.*` (testadas). Imagens: `tools/sky_art.py` com `--keep`, que mantém os bytes das fotos já existentes e gera só as que faltam. Folhas com cada foto e sua regra: [`docs/ceus/ceus_p4.jpg`](docs/ceus/ceus_p4.jpg) e [`docs/ceus/ceus_s3.jpg`](docs/ceus/ceus_s3.jpg).
-- Tamanho: as 16 fotos somam ~1 MB na P4 e ~193 KB no S3 (o S3 ficou com 95,9 % do flash).
+- Regras: `shared/src/modules/weather/sky_pick.*` (testadas). Imagens: `./tools/firmware.sh py tools/sky_art.py` (no Docker) com `--keep`, que mantém os bytes das fotos já existentes e gera só as que faltam. Folhas com cada foto e sua regra: [`docs/ceus/ceus_p4.jpg`](docs/ceus/ceus_p4.jpg) e [`docs/ceus/ceus_s3.jpg`](docs/ceus/ceus_s3.jpg).
+- Tamanho: as 17 fotos somam ~1,2 MB na P4 e ~216 KB no S3 (o S3 ficou com 96,6 % do flash).
 
 **APIs consultadas** (só enquanto esta tela está aberta):
 
@@ -504,7 +512,7 @@ GET https://geocoding-api.open-meteo.com/v1/search?count=1&name={cidade}[&countr
 Sem chamadas de API para a arte e o calendário: tudo é calculado na placa. Só os feriados nacionais vêm da BrasilAPI.
 
 - **Gato do fundo** (página web, card "Calendário"): Frajola, Tricolor, Laranja, Cinza rajado e Aleatório, que sorteia um dos quatro a cada abertura sem repetir o anterior. Na P4 há também dois pares, **Frajola + tricolor** e **Laranja + cinza rajado**, listados logo acima de Aleatório. O Aleatório continua sorteando só os gatos sozinhos.
-- **Arte:** fundo e gatos vêm de `assets/calendar/` e são gerados por `tools/calendar_art.py` (Pillow e numpy) em `<placa>/src/modules/calendar/calendar_art.c`. Os pares só são gerados para a P4 (`PAIRS`, `PAIR_SIZES`): dois gatos menores no toco, o da direita espelhado e atrás. O arquivo da S3 sai idêntico.
+- **Arte:** fundo e gatos vêm de `assets/calendar/` e são gerados por `./tools/firmware.sh py tools/calendar_art.py` (Pillow e numpy, no Docker) em `<placa>/src/modules/calendar/calendar_art.c`. Os pares só são gerados para a P4 (`PAIRS`, `PAIR_SIZES`): dois gatos menores no toco, o da direita espelhado e atrás. O arquivo da S3 sai idêntico.
 - **Valores salvos:** o número da opção fica na NVS (`calCat`) e nunca muda de significado; opção nova entra no fim do `enum` (`shared/src/modules/calendar/calendar_cats.h`). A ordem da lista vem de `calendarCatMenu()`. Uma placa sem a arte dos pares mostra a Frajola.
 
 ### Céu
@@ -560,7 +568,7 @@ Uma planta virtual que cresce em dias reais, mesmo com a tela fechada ou a placa
 - **Álbum:** cada espécie que já floresceu ganha um ✓ na escolha de sementes.
 - **Vida na tela:** rajadas de vento a cada 7–14 s balançam a planta; de dia, sem chuva, uma borboleta visita a planta florida; ao mudar de fase aparece "Nova fase: …" com um pulo e faíscas (uma vez por fase).
 - **Gotinha no menu:** o ícone Jardim ganha uma gota azul quando a água fica abaixo de 25%. É calculada no máximo a cada 10 min (ou logo depois de regar), sem custo de CPU.
-- **Imagens:** plantas, vaso, borboleta e o fundo de árvores desfocadas são pré-renderizados com relevo, luz e sombra por `tools/garden_art.py` (Python + pillow + numpy), que gera `modules/garden/garden_art.cpp` (JPEG + alfa de 4 bits, ~280 KB). A placa decodifica cada imagem só quando a fase muda; a murcha é aplicada nessa hora. Para mudar o desenho, edite o script e rode `python tools/garden_art.py --preview pasta/` (uns 3 min).
+- **Imagens:** plantas, vaso, borboleta e o fundo de árvores desfocadas são pré-renderizados com relevo, luz e sombra por `tools/garden_art.py` (Python + pillow + numpy), que gera `modules/garden/garden_art.cpp` (JPEG + alfa de 4 bits, ~280 KB). A placa decodifica cada imagem só quando a fase muda; a murcha é aplicada nessa hora. Para mudar o desenho, edite o script e rode `./tools/firmware.sh py tools/garden_art.py --preview pasta/` (no Docker, uns 3 min).
 - **Céu:** a mesma foto do céu do Relógio, conforme a hora e o clima.
 
 Sem APIs próprias: usa só o clima já baixado (chuva) e o relógio.
@@ -687,7 +695,7 @@ nextneo-vista/
 ├── docker/  tools/  docs/         # comuns: build via Docker, scripts, documentação
 ```
 
-**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceções conhecidas: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL); o enum `SkyId` fica em `shared/src/modules/weather/sky_pick.h` e é incluído pelo `sky_images.h` de cada placa, porque as duas placas têm os mesmos 16 céus na mesma ordem (só o tamanho muda).
+**Regra:** o que está em `shared/` não inclui `app_screens.h`, telas, o driver da placa nem medidas de tela; só dados, rede, regras e a infraestrutura comum (gerenciador de telas e tarefa de rede usam tipos do LVGL, que todas as placas têm). As telas de cada placa leem esses dados e desenham do seu jeito. Os `#include` usam caminhos a partir da raiz (`"core/..."`, `"modules/..."`, `"services/..."`), que funcionam nos dois lados. Exceções conhecidas: `football_fetch.cpp` usa o decodificador PNG do LVGL para os escudos (as duas placas têm LVGL); o enum `SkyId` fica em `shared/src/modules/weather/sky_pick.h` e é incluído pelo `sky_images.h` de cada placa, porque as duas placas têm os mesmos 17 céus na mesma ordem (só o tamanho muda).
 
 **Cada placa fornece** o contrato de `core/board.h`, as telas e a tabela `kScreenTable`, o kit de UI, `kBoardWeb` e a implementação de `flight_radar.cpp` (lista completa na seção 11.1).
 
@@ -953,7 +961,7 @@ Os testes ficam em `shared/test/` (código compartilhado entre as placas).
 
 | Suíte (pasta) | O que verifica | Testes |
 |---|---|---|
-| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo; foto do céu por nuvens e altura do sol (matriz, limites, chuva/neblina/tempestade, véu). | 12 |
+| `shared/test/test_native_weather/` | Códigos de clima → texto ("Garoa", "Céu limpo" à noite) e nível de chuva; horas mostradas (aba Horas de hora em hora, Relógio de 3 em 3 h) e a hora atual na lista do Open-Meteo; foto do céu por nuvens e altura do sol (matriz, limites, chuva/neblina/tempestade, véu, ~75 % só de dia); cobertura efetiva, níveis de nuvem e conferência do "Agora". | 16 |
 | `shared/test/test_native_finance/` | Símbolos da Yahoo (`" petr4.sa "` → `PETR4.SA`), nomes curtos (`USDBRL=X` → `USD/BRL`) e moedas (`BRL` → `R$`). | 4 |
 | `shared/test/test_native_servers/` | Link do Beszel (URL + ID) e a regra de "servidor fora do ar não atrasa o outro": servidores saudáveis primeiro, o que falhou só a cada 60 s, inclusive quando o relógio interno dá a volta (~49 dias). | 10 |
 | `shared/test/test_native_radar/` | Distância entre coordenadas, filtro dos aviões mais próximos, projeção na tela e leitura do JSON do ADSB.lol. | 6 |
@@ -1018,8 +1026,8 @@ Além disso, cada placa fornece:
 
 Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções de `shared/` automaticamente; mudanças de tela só quando necessário. Detalhes de hardware na seção 8.
 
-- **Flash no limite:** o app usa 95,8 % da partição (sobram ~138 KB, dez/2026). Melhorias novas vão para a P4; no S3 só o que for pedido. O maior arquivo é `modules/clock/sky_images.c` (16 céus, ~193 KB).
-- **Céus do S3:** gere com `python3 tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c`. O `--s3` copia as montanhas das fotos originais para os céus novos; o `--keep` não toca nas fotos que já existem. Para refazer uma só, acrescente `--redo <nome>`.
+- **Flash no limite:** o app usa 96,6 % da partição (sobram ~111 KB, dez/2026). Melhorias novas vão para a P4; no S3 só o que for pedido. O maior arquivo é `modules/clock/sky_images.c` (17 céus, ~216 KB).
+- **Céus do S3:** gere com `./tools/firmware.sh py tools/sky_art.py --size 480x320 --s3 --keep --quality 86 --out esp32-s3/src/modules/clock/sky_images.c`. O `--s3` copia as montanhas das fotos originais para os céus novos; o `--keep` não toca nas fotos que já existem. Para refazer uma só, acrescente `--redo <nome>`.
 
 ### 11.3 ESP32-P4 5" (`esp32-p4/`): esqueleto pronto
 
@@ -1041,12 +1049,22 @@ Placa completa: 14 telas, testes na placa, jogos e demos. Recebe as correções 
 
 Toda a parte comum (página web com login/log/versão, Wi-Fi, NTP, tarefa de rede, APIs, fotos no LittleFS, favoritos do Futebol) já vem de `shared/`. **O esqueleto compila no Docker sem a placa:** `./tools/firmware.sh p4 build` gera ~1,8 MB (de um slot de 8 MB).
 
+**Gravar só o app na P4 (preserva Wi-Fi e ajustes), pelo Docker:**
+
+```sh
+./tools/firmware.sh p4 build
+./tools/firmware.sh p4 esptool --chip esp32p4 --port /dev/cu.usbmodem5CF71450051 -b 921600 \
+  --before default-reset write-flash 0x10000 .pio-docker/build/nextneo-vista/nextneo-vista.bin
+```
+
+Verificado em 2026-12-11 (macOS, Docker): *Hash of data verified* em ~2 min, placa de volta na rede em ~9 s.
+
 **Display e desempenho:** leia [`docs/p4-display.md`](docs/p4-display.md) antes de mexer em `src/core/display_*`. Lá estão o caminho de um quadro até a tela, os tempos medidos, as otimizações (rotação alinhada ao cache, cópia pelo PPA), o que foi tentado sem sucesso (cache L2 via `custom_sdkconfig` quebra o Wi-Fi; `LV_USE_PPA`) e como ligar a medição (`NNV_DISPLAY_PERF`).
 
 **VERIFICAR NA PLACA (quando chegar):**
 
 1. **Revisão do chip:** `./tools/firmware.sh p4 esptool --port /dev/cu.usbmodemXXXX chip-id`. rev. 3.x mantém `board = esp32-p4_r3`; revisão anterior (ES) usa `board = esp32-p4`.
-2. **Porta USB:** a placa tem mais de uma Type-C; usar a do USB-Serial-JTAG para gravar.
+2. **Porta USB:** a placa tem mais de uma Type-C. A de gravação usada aqui é a do chip USB-serial WCH CH343 (`/dev/cu.usbmodem5CF7…`, reset por DTR/RTS; veja "Reset de gravação (P4)" na seção 1.1).
 3. **Tela:** controlador do painel DSI, backlight e sequência de inicialização (wiki/exemplo oficial da Waveshare). Implementar em `display_dsi.cpp` com o `esp_lcd` (`esp_lcd_new_dsi_bus` + `esp_lcd_new_panel_dpi`).
 4. **Touch:** controlador e pinos I2C; implementar `touch_cb` em `display_dsi.cpp`.
 5. **Wi-Fi (ESP32-C6):** confirmar os pinos SDIO e ligar `WiFi.setPins(...)` em `board.cpp` se os padrões do core não servirem. Verificar se o firmware do C6 é compatível com a versão do ESP-Hosted do core (a biblioteca `ESP_HostedOTA` atualiza o C6).

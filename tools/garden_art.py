@@ -1,7 +1,7 @@
 """Pre-renders the Garden ("Jardim") plants with depth (relief, light, gloss, contact
 shadows) and writes them as C arrays for the firmware.
 
-    <python with pillow + numpy> tools/garden_art.py [--board p4] [--preview out_dir]
+    ./tools/firmware.sh py tools/garden_art.py [--board p4] [--preview out_dir]   (Docker: pillow + numpy in the container)
 
 Writes esp32-s3/src/modules/garden/garden_art.cpp; with --board p4 the same drawings at 2x
 (K = 2) into esp32-p4/src/modules/garden/garden_art.cpp (5" 1280x720). Each picture is a JPEG (colour)

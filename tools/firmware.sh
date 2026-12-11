@@ -16,6 +16,10 @@
 #   ./tools/firmware.sh cleanup                 # apaga a imagem, o volume e o cache de build do Docker
 #   ./tools/firmware.sh pio <args...>           # qualquer comando do pio, ex.: pio test -e native
 #   ./tools/firmware.sh esptool <args...>       # esptool, ex.: esptool --port /dev/cu.usbmodem1201 chip-id
+#   ./tools/firmware.sh py <script> <args...>   # script Python com pillow e numpy, ex.:
+#                                               #   py tools/sky_art.py --size 1280x720 --preview ceus.png
+#                                               # (roda na raiz do repositório; as bibliotecas ficam
+#                                               #  no volume do Docker, nada é instalado no computador)
 #
 # Opções (antes ou depois do comando):
 #   -e <env>      ambiente do platformio.ini (padrão: nextneo-vista)
@@ -52,7 +56,7 @@ while (($#)); do
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     s3|p4|shared) if [[ -z "$CMD" ]]; then BOARD="$1"; else ARGS+=("$1"); fi ;;
     *) if [[ -z "$CMD" ]]; then CMD="$1"; else ARGS+=("$1"); fi
-       if [[ "$CMD" == pio || "$CMD" == esptool ]]; then shift; ARGS+=("$@"); break; fi ;;
+       if [[ "$CMD" == pio || "$CMD" == esptool || "$CMD" == py ]]; then shift; ARGS+=("$@"); break; fi ;;
   esac
   shift
 done
@@ -96,7 +100,11 @@ map_port() {
     MAPPED="$dev"
   else
     if [[ -z "$BRIDGE_PID" ]]; then
-      perl tools/serial_bridge.pl "$dev" "$TMPD/port" </dev/null &
+      # P4: chip USB-serial CH343 com auto-reset por DTR/RTS -> a ponte segura o estado
+      # DTR=1 + RTS=1 (solta o EN fora de hora). S3: USB nativo -> tudo na hora.
+      # Detalhes em tools/serial_bridge.pl.
+      local hold=0; [[ "$BOARD" == p4 ]] && hold=250
+      BRIDGE_HOLD_MS=$hold BRIDGE_DEBUG=${BRIDGE_DEBUG:-} perl tools/serial_bridge.pl "$dev" "$TMPD/port" </dev/null &
       BRIDGE_PID=$!
       for _ in $(seq 50); do [[ -s "$TMPD/port" ]] && break; sleep 0.1; done
       [[ -s "$TMPD/port" ]] || { echo "Erro: a ponte serial não iniciou." >&2; exit 1; }
@@ -144,6 +152,20 @@ run_tool() {
     "$IMAGE" "${cmd[@]}" "${args[@]}"
 }
 
+# run_py <script> <args...>: Python da imagem, na raiz do repositório, com pillow e numpy.
+# As bibliotecas são instaladas uma vez em /opt/platformio/pydeps (volume nnv-platformio).
+run_py() {
+  [[ "$USE_DOCKER" == 1 ]] || { echo "Erro: py só roda no Docker." >&2; exit 1; }
+  ensure_image
+  local tty=(); [[ -t 0 && -t 1 ]] && tty=(-it)
+  docker run --rm --init ${tty[@]+"${tty[@]}"} --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD:/project" -v "$VOLUME:/opt/platformio" -w /project "$IMAGE" sh -c '
+      d=/opt/platformio/pydeps
+      PYTHONPATH="$d" python3 -c "import PIL, numpy" 2>/dev/null ||
+        python3 -m pip install -q --disable-pip-version-check --target "$d" pillow numpy >&2 || exit 1
+      PYTHONPATH="$d" exec python3 "$@"' py "$@"
+}
+
 # Apaga só o que é deste projeto: imagens nextneo-vista-pio:*, o volume nnv-platformio e
 # o cache de build (docker builder prune). Containers deste projeto rodam com --rm.
 docker_cleanup() {
@@ -173,7 +195,8 @@ case "$CMD" in
   clean)   run_pio run -e "$ENV_NAME" -t clean ;;
   pio)     run_tool pio ${ARGS[@]+"${ARGS[@]}"} ;;
   esptool) run_tool esptool ${ARGS[@]+"${ARGS[@]}"} ;;
+  py)      run_py ${ARGS[@]+"${ARGS[@]}"} ;;
   deploy)  CLEAN_ON_EXIT=1; USE_DOCKER="$USE_DOCKER" BOARD="$BOARD" ./tools/deploy_nextneo_vista.sh ${PORT:+"$PORT"} ;;
   cleanup) docker_cleanup ;;
-  *) echo "Comando desconhecido: $CMD (use build, upload, deploy, monitor, clean, image, cleanup, pio ou esptool)" >&2; exit 1 ;;
+  *) echo "Comando desconhecido: $CMD (use build, upload, deploy, monitor, clean, image, cleanup, pio, esptool ou py)" >&2; exit 1 ;;
 esac
