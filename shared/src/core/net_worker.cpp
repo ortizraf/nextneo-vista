@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include "core/app_core.h"
 #include "core/screen_lifecycle.h"
+#include "core/net_watch.h"
 #include "core/net_worker.h"
 #include "core/screen_manager.h"
 #include "modules/weather/weather.h"
@@ -119,6 +120,7 @@ static void workerTask(void *) {
   uint32_t reconnectStarted = 0;
   bool wasConnected = false;
   for (;;) {
+    netWatchBeat();
     NetJob job;
     if (xQueueReceive(cmdQ, &job, pdMS_TO_TICKS(1000)) == pdTRUE) runJob(job);
 
@@ -138,7 +140,10 @@ static void workerTask(void *) {
       setStatus(T("Conectado: ", "Connected: ") + WiFi.localIP().toString());
     }
     wasConnected = up;
-    if (up) {
+    if (up) netWatchLink(true);
+    if (up && netWatchTakeReconnect()) {
+      WiFi.reconnect();          // "connected" but nothing gets through
+    } else if (up) {
       reconnectStarted = 0;
     } else if (now - lastReconnectCheck >= 60000UL) {
       lastReconnectCheck = now;
@@ -146,6 +151,7 @@ static void workerTask(void *) {
       String savedSsid = prefs.getString("ssid", "");
       String savedPass = prefs.getString("pass", "");
       xSemaphoreGive(mtx);
+      if (!savedSsid.isEmpty()) netWatchLink(false);
       if (!savedSsid.isEmpty() && (!reconnectStarted || now - reconnectStarted >= 30000UL)) {
         reconnectStarted = now;
         Log.println("Wi-Fi offline; tentando a rede salva");   // no SSID in the log (privacy)

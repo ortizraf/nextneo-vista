@@ -1,5 +1,6 @@
 #include "services/app_log.h"
 #include "services/https_fetch.h"
+#include "core/net_watch.h"
 #include <HTTPClient.h>
 #if CONFIG_IDF_TARGET_ESP32P4
 #include <miniz.h>
@@ -53,6 +54,7 @@ class StallGuardStream : public Stream {
   size_t write(const uint8_t *buf, size_t size) override {
     if (guard_.onWrite(size, millis())) { setWriteError(); return 0; }   // HTTPClient: HTTPC_ERROR_STREAM_WRITE
     if (!size) { vTaskDelay(1); return 0; }
+    netWatchBeat();                              // a slow but moving download is not a stuck task
     return dst_.write(buf, size);
   }
   int available() override { return 0; }
@@ -138,9 +140,9 @@ static int fetchOnce(WiFiClientSecure &client, const char *url, PsramBuffer &bod
   return status;
 }
 
-int httpsFetch(WiFiClientSecure &client, const char *url, PsramBuffer &body,
-               uint32_t timeoutMs, bool reuse, const char *postBody, const char *contentType,
-               const HttpsFetchOptions &options) {
+static int fetchWithReuse(WiFiClientSecure &client, const char *url, PsramBuffer &body,
+                          uint32_t timeoutMs, bool reuse, const char *postBody, const char *contentType,
+                          const HttpsFetchOptions &options) {
   // A kept-alive session may have been closed by the server while idle (ADSB.lol does
   // it between radar polls): the request then hangs until the timeout (seen: 2 s -> 11 s).
   // So a reused session gets a short timeout, and on a transport error the request is
@@ -154,4 +156,13 @@ int httpsFetch(WiFiClientSecure &client, const char *url, PsramBuffer &body,
   client.stop();
   LogV.printf("[http] keep-alive expirada (%d em %lums); nova conex\xC3\xA3o\n", status, (unsigned long)(millis() - t0));
   return fetchOnce(client, url, body, timeoutMs, reuse, postBody, contentType, options);
+}
+
+int httpsFetch(WiFiClientSecure &client, const char *url, PsramBuffer &body,
+               uint32_t timeoutMs, bool reuse, const char *postBody, const char *contentType,
+               const HttpsFetchOptions &options) {
+  netWatchBeat();
+  const int status = fetchWithReuse(client, url, body, timeoutMs, reuse, postBody, contentType, options);
+  netWatchHttpResult(status);
+  return status;
 }

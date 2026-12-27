@@ -7,6 +7,7 @@
 #include <lvgl.h>
 #include "core/app_core.h"
 #include "core/board.h"
+#include "core/net_watch.h"
 #include "core/net_worker.h"
 #include "core/screen_manager.h"
 #include "core/web_config.h"
@@ -75,6 +76,8 @@ void appSetup() {
   }
 #endif
 
+  netWatchBoot();
+
   mtx = xSemaphoreCreateMutex();
   cmdQ = xQueueCreate(8, sizeof(NetJob));
   uiMtx = xSemaphoreCreateRecursiveMutex();
@@ -84,6 +87,7 @@ void appSetup() {
   lv_obj_t *root = lv_screen_active();
   lv_obj_set_style_bg_color(root, lv_color_hex(0x101820), 0);
   screenManagerBegin(root);     // builds every screen and shows the menu
+  if (netWatchResumeScreen() != SCREEN_NONE) switchScreen(netWatchResumeScreen());   // after a network recovery
 
   startWifi();
   netWorkerBegin();

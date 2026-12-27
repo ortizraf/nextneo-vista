@@ -2,6 +2,8 @@
 // screen's lifecycle and owns the single refresh timer of the active screen. Network
 // jobs are tagged with the screen and its visit (epoch) so stale results are dropped.
 #include <Arduino.h>
+#include <atomic>
+#include "core/net_watch.h"
 #include "core/screen_manager.h"
 #include "services/app_log.h"
 
@@ -40,8 +42,10 @@ lv_obj_t *screenView(ScreenID id) {
 // Written only by the UI thread, read by the network task.
 static volatile ScreenID gActiveScreen = SCREEN_NONE;
 static volatile uint32_t gScreenEpoch = 0;
-// Dedup: a job already queued/in flight is not queued again (per screen, per job).
-static volatile bool gJobPending[SCREEN_COUNT][MAX_SCREEN_JOBS] = {};
+// Dedup: a job already queued/in flight is not queued again (per screen, per job). Holds the
+// visit (epoch) that asked for it, 0 = none: a job left over from an earlier visit is going to
+// be dropped, so it must not block the request of the new visit.
+static std::atomic<uint32_t> gJobPending[SCREEN_COUNT][MAX_SCREEN_JOBS];
 // Result of the last job per screen (network task -> UI thread).
 enum JobOutcome : uint8_t { JOB_NONE = 0, JOB_OK, JOB_FAILED };
 static volatile uint8_t gJobOutcome[SCREEN_COUNT] = {};
@@ -58,7 +62,9 @@ bool screenJobStillCurrent() {
 void jobSetCurrent(const NetJob &job) { gCurrentJob = job; }
 void jobClearCurrent() { gCurrentJob = {0, SCREEN_NONE, 0}; }
 void jobClearPending(const NetJob &job) {
-  if (job.screen != SCREEN_NONE && job.screen < SCREEN_COUNT && job.job < MAX_SCREEN_JOBS) gJobPending[job.screen][job.job] = false;
+  if (job.screen == SCREEN_NONE || job.screen >= SCREEN_COUNT || job.job >= MAX_SCREEN_JOBS) return;
+  uint32_t epoch = job.epoch;
+  gJobPending[job.screen][job.job].compare_exchange_strong(epoch, 0);   // keep a newer visit's mark
 }
 void jobReportOutcome(ScreenID screen, bool ok) {
   if (screen < SCREEN_COUNT) gJobOutcome[screen] = ok ? JOB_OK : JOB_FAILED;
@@ -75,10 +81,12 @@ void post(GlobalCmd cmd) {
 void postScreenJob(uint8_t index) {
   const ScreenID id = gActiveScreen;
   if (id == SCREEN_NONE || index >= screenLifecycle(id)->jobCount) return;
-  if (gJobPending[id][index]) return;
   NetJob job = {index, id, gScreenEpoch};
-  gJobPending[id][index] = true;
-  if (xQueueSend(cmdQ, &job, 0) != pdTRUE) gJobPending[id][index] = false;
+  if (gJobPending[id][index] == job.epoch) return;
+  gJobPending[id][index] = job.epoch;
+  if (xQueueSend(cmdQ, &job, 0) == pdTRUE) return;
+  gJobPending[id][index] = 0;
+  if (index == JOB_UPDATE) gJobOutcome[id] = JOB_FAILED;   // queue full: try again after the retry interval
 }
 
 // ---------------------------------------------------------------- refresh timer
@@ -161,6 +169,7 @@ static void uiTick(lv_timer_t *) {
   // Wi-Fi just came back: refresh the active screen right away (after debounce).
   if (up && !lastWifiUp && hasPeriodicUpdate(screen) && contextTimer) restartContextTimer(SCREEN_ENTER_DEBOUNCE_MS);
   lastWifiUp = up;
+  netWatchCheckTask();
   applyJobOutcome();
   if (screen.render) screen.render();
 }

@@ -78,6 +78,41 @@ Testes no computador: `shared/test/test_native_http_limits/` (seção 10.7 do RE
   como estava. Constante: `BASE_PX` em `shared/src/modules/flight_airport/airport_internal.h`.
   Ideia ainda não feita: guardar o JPEG na flash, porque ele só depende do local e do raio.
 
+### Rede parada sem reiniciar: o vigia da rede (dez/2026)
+
+**Sintoma:** a P4 ficou o dia no Clima, aba Horas, com os dados do dia anterior. Sair e entrar
+na tela não resolveu; só desligar e ligar. O Clima já pedia dados a cada 10 min.
+
+**Causas possíveis no código** (o log se perdeu ao desligar, então não dá para dizer qual foi):
+
+- a tarefa `worker` presa numa chamada que não volta. O watchdog não pega isso se a tarefa
+  espera *dormindo*. A marca "pedido em andamento" nunca é limpa e todo pedido novo da tela é
+  descartado;
+- todas as conexões falhando com o Wi-Fi "conectado". Só havia reconexão com o Wi-Fi caído.
+
+**O que foi feito** (`shared/src/core/net_watch.*`, regras puras em `net_watch_policy.h`):
+
+| Situação | Ação |
+|---|---|
+| `worker` sem dar sinal por 3 min | reinicia a placa |
+| conexões HTTPS só falhando há 5 min (3 ou mais tentativas) | reconecta o Wi-Fi |
+| idem, há 20 min | reinicia a placa, **uma vez por queda** (a internet pode estar fora) |
+| Wi-Fi salvo fora do ar há 20 min | reinicia a placa, uma vez por queda |
+
+Depois desse reinício a placa volta à **mesma tela**, e o log do boot mostra
+`Reinício de recuperação da rede: <motivo>` (guardado na RAM do RTC). Uma resposta de servidor,
+mesmo de erro (HTTP 429, 500), conta como rede funcionando. A tela Servidores (HTTP local) não
+entra na conta de falhas.
+
+Também mudou o descarte de pedidos repetidos (`screen_manager.cpp`): ele vale por visita. Um
+pedido que sobrou da visita anterior não bloqueia mais o da visita nova.
+
+Código novo que ocupe a tarefa de rede por mais de 3 min sem usar `httpsFetch()` precisa chamar
+`netWatchBeat()`.
+
+Testes: `shared/test/test_native_net_watch/`. Na placa (S3), com falha provocada e tempos curtos,
+os dois casos se recuperaram.
+
 ## 5. Como investigar um reinício
 
 ### 5.1 O motivo no log
